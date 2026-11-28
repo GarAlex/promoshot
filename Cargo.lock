@@ -2466,7 +2466,7 @@ checksum = "11d3d7f243d5c5a8b9bb5d6dd2b1602c0cb0b9db1621bafc7ed66e35ff9fe092"
 [[package]]
 name = "local-tts-core"
 version = "0.7.0"
-source = "git+https://github.com/GarAlex/local-tts?rev=69dcba0daabbecfcc078ac49a7db3c39b092ff89#69dcba0daabbecfcc078ac49a7db3c39b092ff89"
+source = "git+https://github.com/GarAlex/local-tts?rev=8af9dac200a978de2d1fff42e04e529c7174ac80#8af9dac200a978de2d1fff42e04e529c7174ac80"
 dependencies = [
  "cc",
  "flate2",
@@ -3325,6 +3325,7 @@ dependencies = [
  "midly",
  "promo-media",
  "promo-model",
+ "promo-net",
  "rustysynth",
  "serde_json",
  "sha2 0.10.9",
@@ -3352,6 +3353,7 @@ dependencies = [
  "candle-core",
  "candle-nn",
  "promo-midi",
+ "promo-net",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3361,12 +3363,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "promo-net"
+version = "0.4.9"
+dependencies = [
+ "rustls",
+ "rustls-pki-types",
+ "ureq 2.12.1",
+ "webpki-roots 1.0.9",
+]
+
+[[package]]
 name = "promo-speech"
 version = "0.4.9"
 dependencies = [
  "keyring",
  "local-tts-core",
  "promo-model",
+ "promo-net",
  "serde",
  "serde_json",
  "sha2 0.10.9",

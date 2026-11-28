@@ -188,7 +188,8 @@ pub fn transcribe_with_key(
         ),
         other => return Err(format!("transcription by `{other}` — openai or elevenlabs")),
     };
-    let response = ureq::post(url)
+    let response = promo_net::agent()
+        .post(url)
         .set(header, &value)
         .set("Content-Type", &content_type)
         .send_bytes(&body)

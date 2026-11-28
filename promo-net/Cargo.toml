@@ -1,0 +1,17 @@
+[package]
+name = "promo-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "PromoShot's one HTTPS client: ureq with the bundled roots plus a CA the host names (a TLS-intercepting proxy)"
+
+[lints]
+workspace = true
+
+[dependencies]
+ureq = "2"
+# The same rustls and roots ureq builds its default agent from; named here
+# so a host's own CA can be added to them.
+rustls = { version = "0.23", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+rustls-pki-types = { version = "1.9", features = ["std"] }
+webpki-roots = "1"

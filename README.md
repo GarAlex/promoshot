@@ -83,7 +83,41 @@ lavapipe. With none of them it lists what it tried and the fix
 never uses it. The binaries need glibc 2.39 (Ubuntu 24.04, Debian 13).
 A machine with no fonts at all still renders: text falls back to a
 built-in face (Tuffy) with a warning; install `fonts-dejavu-core` and
-`fonts-liberation` for real ones.
+`fonts-liberation` for real ones. In a fresh container run `apt-get update`
+first; the package lists start empty and every install says "no
+installation candidate".
+
+### Restricted networks
+
+Every download and provider call (voice packages, the sound bank, music
+models, speech, transcription) trusts the bundled web roots plus a CA you
+name. Behind a proxy that re-signs HTTPS, point `PROMOSHOT_CA_BUNDLE` at
+its PEM, or set `SSL_CERT_FILE` (also read: `CURL_CA_BUNDLE`,
+`REQUESTS_CA_BUNDLE`), the same variable curl and pip use.
+
+Where nothing outside is reachable, install from a copy. Whatever serves a
+file, it must match its pinned SHA-256, and upstream is the fallback.
+
+- **Voices:** set `PROMOSHOT_VOICES_MIRROR`, a URL serving
+  `<package>/<file>`.
+- **Sound bank:** set `PROMOSHOT_SOUNDS_MIRROR`, a URL or a local folder
+  holding `GeneralUser-GS-2.0.3/GeneralUser-GS.sf2` and
+  `GeneralUser-GS-2.0.3/LICENSE.txt`.
+
+For an allow-list, these hosts are needed:
+
+- `huggingface.co` plus the CDN its downloads redirect to (`*.hf.co`) for
+  voice and music models.
+- `raw.githubusercontent.com` for the sound bank and some voice files, and
+  `www.apache.org` for a licence text.
+- Each narration provider's own API host.
+
+Building `promoshot-mcp` also fetches ONNX Runtime 1.22 from `cdn.pyke.io`.
+Without that host, take `libonnxruntime.so.1.22.0` from the PyPI
+`onnxruntime==1.22.0` wheel, link `libonnxruntime.so` and
+`libonnxruntime.so.1` to it in one folder, and build with
+`ORT_LIB_LOCATION=<folder> ORT_PREFER_DYNAMIC_LINK=1 cargo build --release
+-p promoshot-mcp`. Run with `LD_LIBRARY_PATH=<folder>`.
 
 What a CPU costs, measured on a 703-frame 1080×1920 reel with narration:
 
@@ -362,6 +396,12 @@ fixed commit) and is checked against its SHA-256 before the package
 appears. Packages live in `~/Library/Application Support/PromoShot/Voices`
 on macOS, `~/.local/share/promoshot/voices` on Linux, or wherever
 `PROMOSHOT_VOICES` points; `PROMOSHOT_VOICES_MIRROR` names a mirror tried first.
+
+On an x86 CPU with AVX-512 or AMX (recent Xeons), the quantized Kokoro model
+returns broken audio every time; `promo_speak` says so and names the fix,
+the full-precision model with the same speakers and the same voice ids:
+`promoshot-mcp voices install kokoro-en` (340 MB). Once it is installed,
+every `kokoro-en-q8/…` voice speaks through it.
 
 A script then says `"speech": {"text": "…", "provider": "local", "voiceID":
 "kokoro-en-q8/af_heart"}`; `promo_voices` with provider `local` lists every

@@ -395,7 +395,7 @@ pub fn voices_command(args: &[String]) -> Result<String, String> {
         (Some("install"), Some(id)) => {
             let mirror = std::env::var("PROMOSHOT_VOICES_MIRROR").ok();
             let mut shown = 0u64;
-            let path = catalog::install(
+            let path = promo_speech::local::install(
                 id,
                 &dir,
                 mirror.as_deref().filter(|m| !m.is_empty()),

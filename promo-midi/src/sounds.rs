@@ -141,24 +141,77 @@ pub fn install(
         }
     }
     std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-    let sf2 = fetch(bank.url, Some(bank.bytes), progress)?;
-    if sf2.len() as u64 != bank.bytes || crate::render::sha_hex(&sf2) != bank.sha256 {
-        return Err(format!(
-            "{}: the download does not match the pinned SHA-256 ({} bytes) — nothing installed",
-            bank.url,
-            sf2.len()
-        ));
-    }
-    let text = fetch(bank.license_url, None, &mut |_, _| {})?;
-    if crate::render::sha_hex(&text) != bank.license_sha256 {
-        return Err(format!(
-            "{}: the licence does not match its pinned SHA-256 — nothing installed",
-            bank.license_url
-        ));
-    }
+    let mirror = std::env::var(MIRROR_VAR)
+        .ok()
+        .filter(|m| !m.trim().is_empty());
+    let sf2 = fetch_verified(
+        mirror.as_deref(),
+        &format!("{}/{}", bank.folder, bank.file),
+        bank.url,
+        Some(bank.bytes),
+        &|bytes| bytes.len() as u64 == bank.bytes && crate::render::sha_hex(bytes) == bank.sha256,
+        "the download does not match the pinned SHA-256",
+        progress,
+    )?;
+    let text = fetch_verified(
+        mirror.as_deref(),
+        &format!("{}/LICENSE.txt", bank.folder),
+        bank.license_url,
+        None,
+        &|bytes| crate::render::sha_hex(bytes) == bank.license_sha256,
+        "the licence does not match its pinned SHA-256",
+        &mut |_, _| {},
+    )?;
     write_atomic(&license, &text)?;
     write_atomic(&target, &sf2)?;
     Ok(target)
+}
+
+/// A mirror tried before the pinned upstream URLs, the twin of
+/// `PROMOSHOT_VOICES_MIRROR`: a URL or a local folder holding
+/// `<bank folder>/<file>` (`GeneralUser-GS-2.0.3/GeneralUser-GS.sf2` and
+/// `GeneralUser-GS-2.0.3/LICENSE.txt`). Whatever serves a file, it must
+/// match its pinned SHA-256; a mirror that fails or mismatches falls back
+/// to upstream.
+pub const MIRROR_VAR: &str = "PROMOSHOT_SOUNDS_MIRROR";
+
+/// One file, from the mirror when one is named and its bytes verify, else
+/// from upstream; nothing that fails `verify` is returned.
+#[cfg(feature = "download")]
+fn fetch_verified(
+    mirror: Option<&str>,
+    relative: &str,
+    upstream: &str,
+    expected: Option<u64>,
+    verify: &dyn Fn(&[u8]) -> bool,
+    mismatch: &str,
+    progress: &mut dyn FnMut(u64, u64),
+) -> Result<Vec<u8>, String> {
+    let mut mirror_note = String::new();
+    if let Some(mirror) = mirror {
+        let mirror = mirror.trim_end_matches('/');
+        let got = if mirror.starts_with("http://") || mirror.starts_with("https://") {
+            fetch(&format!("{mirror}/{relative}"), expected, progress)
+        } else {
+            let path = Path::new(mirror).join(relative);
+            std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))
+        };
+        match got {
+            Ok(bytes) if verify(&bytes) => return Ok(bytes),
+            Ok(_) => {
+                mirror_note = format!(" (the mirror's copy of {relative} did not match either)")
+            }
+            Err(e) => mirror_note = format!(" (the mirror: {e})"),
+        }
+    }
+    let bytes = fetch(upstream, expected, progress).map_err(|e| format!("{e}{mirror_note}"))?;
+    if !verify(&bytes) {
+        return Err(format!(
+            "{upstream}: {mismatch} ({} bytes) — nothing installed{mirror_note}",
+            bytes.len()
+        ));
+    }
+    Ok(bytes)
 }
 
 #[cfg(feature = "download")]
@@ -168,7 +221,11 @@ fn fetch(
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<Vec<u8>, String> {
     use std::io::Read;
-    let response = ureq::get(url).call().map_err(|e| format!("{url}: {e}"))?;
+    // A transport error already names the URL; a status answer does not.
+    let response = promo_net::agent().get(url).call().map_err(|e| match e {
+        ureq::Error::Status(code, _) => format!("{url} answered {code}"),
+        other => other.to_string(),
+    })?;
     let total = response
         .header("Content-Length")
         .and_then(|l| l.parse::<u64>().ok())
@@ -202,4 +259,52 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
         let _ = std::fs::remove_file(&temporary);
         format!("{}: {e}", path.display())
     })
+}
+
+#[cfg(all(test, feature = "download"))]
+mod tests {
+    use super::*;
+
+    /// Issue #30: a folder mirror serves a pre-fetched copy with no
+    /// network, and a copy that does not verify falls back to upstream.
+    #[test]
+    fn a_folder_mirror_serves_a_verified_copy() {
+        let dir = std::env::temp_dir().join(format!("sounds-mirror-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("Bank")).unwrap();
+        std::fs::write(dir.join("Bank/bank.sf2"), b"the bank").unwrap();
+        let want = crate::render::sha_hex(b"the bank");
+        let verify = |bytes: &[u8]| crate::render::sha_hex(bytes) == want;
+        // Upstream is a closed port: reaching it would fail the test.
+        let unreachable = "http://127.0.0.1:9/bank.sf2";
+        let mirror = dir.to_str().unwrap();
+        let got = fetch_verified(
+            Some(mirror),
+            "Bank/bank.sf2",
+            unreachable,
+            None,
+            &verify,
+            "mismatch",
+            &mut |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(got, b"the bank");
+
+        std::fs::write(dir.join("Bank/bank.sf2"), b"tampered").unwrap();
+        let err = fetch_verified(
+            Some(mirror),
+            "Bank/bank.sf2",
+            unreachable,
+            None,
+            &verify,
+            "mismatch",
+            &mut |_, _| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("127.0.0.1:9"), "fell back to upstream: {err}");
+        assert!(
+            err.contains("did not match"),
+            "and says the mirror's copy was wrong: {err}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

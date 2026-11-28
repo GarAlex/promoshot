@@ -34,6 +34,18 @@ pub const PROVIDER: &str = "local";
 /// The voice a local narration gets when its script names none.
 pub const DEFAULT_VOICE: &str = "kokoro-en-q8/af_heart";
 
+/// Kokoro at full precision: the same speakers as the default Q8 package,
+/// four times the download. Installed only where the quantized model
+/// cannot run — an AVX-512/AMX x86 CPU, where its int8 kernels return
+/// NaN or absurd audio every time (issue #31) — and then used in its
+/// place for every Kokoro voice.
+pub const KOKORO_FULL: &str = "kokoro-en";
+
+/// The Kokoro packages this build speaks.
+fn is_kokoro(package: &str) -> bool {
+    package == "kokoro-en-q8" || package == KOKORO_FULL
+}
+
 /// The project file a local take reads its extra pronunciations from.
 pub const LEXICON: &str = "pronunciations.dict";
 
@@ -120,7 +132,7 @@ const GRADES: [&str; 13] = [
 /// best-graded first. Empty for a package this build cannot speak.
 pub fn speakers(package: &str) -> Vec<(String, String)> {
     match package {
-        "kokoro-en-q8" => {
+        "kokoro-en-q8" | KOKORO_FULL => {
             let mut voices = local_tts_core::kokoro::voices();
             voices.sort_by_key(|v| {
                 (
@@ -156,7 +168,7 @@ pub fn speakers(package: &str) -> Vec<(String, String)> {
 /// are separate files; a package installed before they were pinned has
 /// af_heart alone until it is installed again.
 pub fn speaker_installed(package: &str, speaker: &str) -> bool {
-    package != "kokoro-en-q8"
+    !is_kokoro(package)
         || voices_dir()
             .join(package)
             .join(format!("{speaker}.bin"))
@@ -177,7 +189,7 @@ pub fn split_voice(voice: &str) -> Result<(String, String), String> {
         ));
     }
     let speaker = if speaker.is_empty() {
-        if package == "kokoro-en-q8" {
+        if is_kokoro(package.as_str()) {
             local_tts_core::kokoro::DEFAULT_VOICE.to_string()
         } else {
             known[0].0.clone()
@@ -201,7 +213,14 @@ pub fn unavailable(voice: &str) -> Option<String> {
         Ok(parts) => parts,
         Err(e) => return Some(e),
     };
-    if !catalog::installed(&voices_dir()).contains(&package.as_str()) {
+    let installed = catalog::installed(&voices_dir());
+    // A Q8 voice speaks through the full model when that one is here.
+    let package = if package == "kokoro-en-q8" && installed.contains(&KOKORO_FULL) {
+        KOKORO_FULL.to_string()
+    } else {
+        package
+    };
+    if !installed.contains(&package.as_str()) {
         Some(not_installed(&package))
     } else if !speaker_installed(&package, &speaker) {
         Some(needs_update(&package, &speaker))
@@ -226,12 +245,35 @@ fn not_installed(package: &str) -> String {
     )
 }
 
+/// Installs a voice package into `dir` — the catalog's pinned, checksummed
+/// download — through PromoShot's one HTTPS client, so a proxy's own CA
+/// (`PROMOSHOT_CA_BUNDLE`, `SSL_CERT_FILE`) is trusted here too.
+pub fn install(
+    id: &str,
+    dir: &Path,
+    mirror: Option<&str>,
+    progress: catalog::Progress<'_>,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Result<PathBuf, String> {
+    static AGENT: OnceLock<ureq::Agent> = OnceLock::new();
+    let agent = AGENT.get_or_init(|| {
+        promo_net::builder()
+            .timeout_connect(std::time::Duration::from_secs(30))
+            .timeout_read(std::time::Duration::from_secs(60))
+            .build()
+    });
+    catalog::install_with_agent(id, dir, mirror, progress, cancel, agent)
+}
+
 /// Every local voice: the installed packages' speakers, and one line per
 /// package still to install.
 pub fn roster() -> Vec<crate::Voice> {
     let installed = catalog::installed(&voices_dir());
     catalog::catalog()
         .iter()
+        // The full-precision Kokoro repeats every Q8 speaker; it is listed
+        // once it is installed, not as a second roster to download.
+        .filter(|package| package.id != KOKORO_FULL || installed.contains(&package.id))
         .flat_map(|package| {
             let present = installed.contains(&package.id);
             speakers(package.id).into_iter().map(move |(speaker, detail)| {
@@ -315,13 +357,49 @@ pub fn synthesize_timed(
     run(voice, text, lexicon, true)
 }
 
-fn run(
-    voice: &str,
+type Take = (Vec<u8>, Option<Vec<local_tts_core::SpokenWord>>);
+
+/// What every broken-model failure says, the engine's and ours alike.
+const INVALID_AUDIO: &str = "invalid audio";
+
+fn run(voice: &str, text: &str, lexicon: Option<&Path>, timed: bool) -> Result<Take, String> {
+    let (package, speaker) = split_voice(voice)?;
+    let full_installed = || catalog::installed(&voices_dir()).contains(&KOKORO_FULL);
+    // The full model, when present, is there because the quantized one
+    // failed on this machine: take it from the start.
+    if package == "kokoro-en-q8" && full_installed() {
+        return run_package(KOKORO_FULL, &speaker, text, lexicon, timed);
+    }
+    match run_package(&package, &speaker, text, lexicon, timed) {
+        Err(e) if package == "kokoro-en-q8" && e.contains(INVALID_AUDIO) => Err(format!(
+            "{e} — the quantized Kokoro model fails on some CPUs (AVX-512/AMX x86 hosts \
+             return NaN audio every time). The person installs the full-precision model once \
+             with `promoshot-mcp voices install {KOKORO_FULL}` ({:.0} MB); every Kokoro voice \
+             then speaks through it, same speakers, same ids",
+            catalog::catalog()
+                .iter()
+                .find(|p| p.id == KOKORO_FULL)
+                .map_or(340.0, |p| p.download_bytes() as f64 / 1e6)
+        )),
+        other => other,
+    }
+}
+
+/// Plausible audio: finite, and within a few times full scale. A broken
+/// int8 kernel can return finite samples of 1e15, which would encode as
+/// full-scale noise rather than fail.
+fn sane(samples: &[f32]) -> bool {
+    !samples.is_empty() && samples.iter().all(|s| s.is_finite() && s.abs() <= 4.0)
+}
+
+fn run_package(
+    package: &str,
+    speaker: &str,
     text: &str,
     lexicon: Option<&Path>,
     timed: bool,
-) -> Result<(Vec<u8>, Option<Vec<local_tts_core::SpokenWord>>), String> {
-    let (package, speaker) = split_voice(voice)?;
+) -> Result<Take, String> {
+    let (package, speaker) = (package.to_string(), speaker.to_string());
     let root = voices_dir().join(&package);
     if !catalog::installed(&voices_dir()).contains(&package.as_str()) {
         return Err(not_installed(&package));
@@ -341,7 +419,7 @@ fn run(
     let key = (package.clone(), lexicon.clone());
     if !engines.contains_key(&key) {
         let mut engine = match package.as_str() {
-            "kokoro-en-q8" => Engine::Kokoro(Kokoro::load(&root).map_err(|e| e.to_string())?),
+            p if is_kokoro(p) => Engine::Kokoro(Kokoro::load(&root).map_err(|e| e.to_string())?),
             "kitten-nano-en" => Engine::Compact(
                 CompactEnglish::load(&root, CompactKind::Kitten).map_err(|e| e.to_string())?,
             ),
@@ -377,6 +455,7 @@ fn run(
             Engine::Kokoro(e) => e.synthesize_timed(&request).ok(),
             Engine::Compact(e) => e.synthesize_timed(&request).ok(),
         }
+        .filter(|t| sane(&t.audio.samples))
     } else {
         None
     };
@@ -394,6 +473,9 @@ fn run(
             None,
         ),
     };
+    if !sane(&audio.samples) {
+        return Err(format!("local voice produced {INVALID_AUDIO}"));
+    }
     let guesses = match engine {
         Engine::Kokoro(e) => e.take_guesses(),
         Engine::Compact(e) => e.take_guesses(),
@@ -602,6 +684,30 @@ mod tests {
         assert_eq!(u32::from_le_bytes(bytes[24..28].try_into().unwrap()), 24000);
         assert_eq!(u32::from_le_bytes(bytes[40..44].try_into().unwrap()), 8);
         assert!(wav(&[f32::NAN], 24000).is_err());
+    }
+
+    /// Issue #31: a broken int8 kernel returns NaN, or finite samples of
+    /// 1e15 that would encode as full-scale noise; both are refused.
+    #[test]
+    fn absurd_audio_is_refused_like_nan() {
+        assert!(sane(&[0.0, 0.5, -1.2]));
+        assert!(!sane(&[]));
+        assert!(!sane(&[0.1, f32::NAN]));
+        assert!(!sane(&[0.1, f32::INFINITY]));
+        assert!(!sane(&[0.1, 3.9e15]));
+    }
+
+    /// The full-precision Kokoro speaks the Q8 package's speakers, by the
+    /// same names.
+    #[test]
+    fn the_full_kokoro_has_the_q8_speakers() {
+        assert_eq!(speakers(KOKORO_FULL), speakers("kokoro-en-q8"));
+        assert_eq!(
+            split_voice(KOKORO_FULL).unwrap(),
+            (KOKORO_FULL.to_string(), "af_heart".to_string())
+        );
+        assert!(split_voice("kokoro-en/bm_george").is_ok());
+        assert!(speakers("kokoro-en-q4").is_empty(), "Q4 stays unoffered");
     }
 
     #[test]

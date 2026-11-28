@@ -400,7 +400,7 @@ pub(crate) fn post_bytes(
     headers: &[(&str, &str)],
     body: &Value,
 ) -> Result<Vec<u8>, String> {
-    let mut request = ureq::post(url);
+    let mut request = promo_net::agent().post(url);
     for (name, value) in headers {
         request = request.set(name, value);
     }
@@ -422,7 +422,7 @@ pub(crate) fn post_bytes(
 
 /// GETs JSON with headers, answers the parsed body.
 pub(crate) fn get_json(url: &str, headers: &[(&str, &str)]) -> Result<Value, String> {
-    let mut request = ureq::get(url);
+    let mut request = promo_net::agent().get(url);
     for (name, value) in headers {
         request = request.set(name, value);
     }

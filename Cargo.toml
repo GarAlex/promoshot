@@ -12,6 +12,7 @@ members = [
     "promo-author",
     "promo-speech",
     "promo-midi",
+    "promo-net",
     "promo-music",
     "promo-svg",
     "promoshot-mcp",

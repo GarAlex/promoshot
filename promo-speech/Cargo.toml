@@ -16,10 +16,12 @@ serde.workspace = true
 serde_json.workspace = true
 sha2 = "0.10"
 ureq = "2"
+# Every call through one client: bundled roots plus a CA the host names.
+promo-net = { path = "../promo-net" }
 keyring = { version = "4", optional = true }
 # Local voices: https://github.com/GarAlex/local-tts, pinned to a commit.
 # Pulls in ONNX Runtime (statically linked, MIT), so it is opt-in.
-local-tts-core = { git = "https://github.com/GarAlex/local-tts", rev = "69dcba0daabbecfcc078ac49a7db3c39b092ff89", features = ["download"], optional = true }
+local-tts-core = { git = "https://github.com/GarAlex/local-tts", rev = "8af9dac200a978de2d1fff42e04e529c7174ac80", features = ["download"], optional = true }
 
 [features]
 # The OS keyring as the key store. On by default for the server; the

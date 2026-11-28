@@ -1331,6 +1331,14 @@ A reveal can arrive on a narration's words instead of at its own pace —
   `disabledAudioTrackIndices`. promo_validate names one whose video has
   no audio track (or every track disabled); on any other kind of
   resource an audio layer plays nothing, and that is a break.
+- `volume` on a resource and `gain` on a layer's keyframes are a
+  perceptual fraction 0–1, applied SQUARED: 1 plays as recorded, 0.5 at
+  −12 dB, 0.25 at −24 dB, 0.1 at −40 dB. For a level of D dB (D ≤ 0) use
+  `volume = 10 ** (D / 40)`: −6 dB is 0.71, −18 dB is 0.35. Neither
+  boosts — values above 1 play as 1; loudness up is `normalize` (or an
+  eq's gain). A keyed `gain` replaces the resource's `volume` from its
+  keyframe on, it does not multiply it. A MIDI track's `volume` is the
+  exception: a linear gain 0–2.
 - beyondEnd on a LAYER says what happens once it outlives its source:
   "hold" freezes the last frame (the default), "loop" starts over,
   "hide" stops drawing. Without it a layer may not be given a duration

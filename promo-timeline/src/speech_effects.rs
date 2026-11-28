@@ -576,8 +576,11 @@ pub(crate) fn expand_captions(
             let mut reveal = config.reveal.clone().unwrap_or_else(|| {
                 serde_json::from_value(json!({"by": "word", "mode": "highlight"})).expect("reveal")
             });
+            // Synced to THIS layer, not its resource: a take two layers
+            // play resolves by resource to the first of them, whose window
+            // is not this one's (issue #29).
             reveal.sync = Some(RevealSync {
-                of: Some(take.id.clone()),
+                of: Some(layer.id.clone()),
                 words: Some([*a as u32 + 1, *b as u32 + 1]),
                 sentence: None,
                 extra: Default::default(),

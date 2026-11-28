@@ -24,6 +24,7 @@ tokenizers = { version = "0.22", default-features = false, features = ["fancy-re
 # silence_latent.pt is a PyTorch zip (stored); candle's pickle reader parses it.
 zip = { version = "8", default-features = false }
 ureq = { version = "2", optional = true }
+promo-net = { path = "../promo-net", optional = true }
 
 # macOS: Metal for the GPU, Accelerate for the CPU path. (iOS never builds
 # this crate: it shows generated layers but does not make them.)
@@ -34,6 +35,6 @@ candle-nn = { version = "0.11", features = ["metal", "accelerate"] }
 [features]
 default = ["download"]
 # Installing the weights from Hugging Face (`promo music install`).
-download = ["dep:ureq"]
+download = ["dep:ureq", "dep:promo-net"]
 # NVIDIA GPUs on headless Linux (needs the CUDA toolkit to build).
 cuda = ["candle-core/cuda", "candle-nn/cuda"]

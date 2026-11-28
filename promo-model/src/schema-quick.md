@@ -291,7 +291,8 @@ white flash marks bar 2. No `beatGrid`: promo measures the song on open
    "keyframes":[]}]}
 ```
 
-Sound mixes at each resource's `volume`; a layer with `"audioFocus":
+Sound mixes at each resource's `volume` (0–1, applied squared: 0.5
+is −12 dB, so −6 dB is 0.71 — `10 ** (dB / 40)`); a layer with `"audioFocus":
 true` ducks every other sound while it plays (−14 dB over 0.1 s, or
 its own `"duckDb": -9, "duckRamp": 0.4`) — the voice over a music bed.
 

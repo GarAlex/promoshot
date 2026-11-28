@@ -308,7 +308,7 @@ fn fetch(
         }
     }
     if have < f.bytes {
-        let agent = ureq::AgentBuilder::new()
+        let agent = promo_net::builder()
             .timeout_connect(std::time::Duration::from_secs(30))
             .build();
         let mut req = agent.get(url).set("User-Agent", "PromoShot");

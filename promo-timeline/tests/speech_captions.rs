@@ -905,3 +905,48 @@ fn unsure_timing_disables_word_effects_rather_than_guessing() {
     assert!(!generated(&meta).is_empty());
     assert!(layer(&meta, "slide").start_time > 0.0);
 }
+
+/// Issue #29: one take played by two layers — a short hook first, the whole
+/// piece later — with captions on the later one. Its captions follow ITS
+/// window, not the first layer's, so every piece finds its words.
+#[test]
+fn captions_on_a_second_layer_of_one_take_follow_that_layer() {
+    let t = timing(SCRIPT, 6.0);
+    let mut file = project(json!([]));
+    // The hook plays the first 1.5 s of the take; the closer, all of it.
+    file["layers"][0]["startTime"] = json!(0);
+    file["layers"][0]["duration"] = json!(1.5);
+    file["layers"].as_array_mut().unwrap().push(
+        json!({"id": "closer", "name": "Closer", "sortIndex": 1, "kind": "audio",
+                     "isEnabled": true, "startTime": 4, "duration": 6,
+                     "resourceID": "intro", "keyframes": [],
+                     "captions": {"reveal": {"by": "word", "mode": "highlight"}}}),
+    );
+    let (meta, report) = resolved_with(&file, &inputs_with(t.clone()));
+    let unsynced: Vec<String> = report
+        .problems
+        .iter()
+        .map(ToString::to_string)
+        .filter(|p| p.contains("cannot sync") || p.contains("the take says"))
+        .collect();
+    assert!(unsynced.is_empty(), "{unsynced:?}");
+    let pieces = generated(&meta);
+    assert_eq!(pieces.len(), 3);
+    // The last sentence lights its first word at the closer's start plus
+    // that word's time in the take.
+    let last = pieces[2];
+    let first_word = t.words.iter().position(|w| w.text == "Then").unwrap();
+    let times = last
+        .caption_style
+        .as_ref()
+        .and_then(|s| s.reveal.as_ref())
+        .and_then(|r| r.unit_times.clone())
+        .expect("unit times");
+    assert!(
+        close(last.start_time + times[0], 4.0 + t.words[first_word].start),
+        "lit at {} + {}, said at {}",
+        last.start_time,
+        times[0],
+        4.0 + t.words[first_word].start
+    );
+}
