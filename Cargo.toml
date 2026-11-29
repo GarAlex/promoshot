@@ -29,7 +29,7 @@ members = [
 chunks_exact_to_as_chunks = "allow"
 
 [workspace.package]
-version = "0.4.9"
+version = "0.5.0"
 edition = "2021"
 rust-version = "1.96"
 license = "Apache-2.0"

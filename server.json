@@ -8,11 +8,11 @@
     "url": "https://github.com/GarAlex/promoshot",
     "source": "github"
   },
-  "version": "0.4.9",
+  "version": "0.5.0",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/garalex/promoshot-mcp:v0.4.9",
+      "identifier": "ghcr.io/garalex/promoshot-mcp:v0.5.0",
       "runtimeHint": "docker",
       "transport": {
         "type": "stdio"

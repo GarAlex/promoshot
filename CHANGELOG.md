@@ -2,6 +2,15 @@
 
 Releases follow `0.MINOR.PATCH` until 1.0: MINOR moves for a new format rung (`minReaderVersion`), a new tool, or user/agent-visible behaviour changes; PATCH is for fixes and packaging updates.
 
+## 0.5.0 — 2026-11-28
+
+- Audio, the same samples in every host: a dynamic `deesser`, a lookahead `limiter` (with one, `normalize` reaches its target on peaky speech), compressor `makeupDb` (#34, #37).
+- `promo loudness` / `promo_loudness`: integrated LUFS, loudness range, sample and true peak per layer and for the mix, with a `--target` gate (#38).
+- Media measured on open (durations, pixels, clip sizes), `resource add` for sounds, `promo doctor`, a README Requirements section (#39).
+- `during: {"layers": [...]}` places a layer over other layers' span; with `after` and `fitContent` a dialogue show lays out with no seconds written. `promo chapters` prints a description-ready chapter list.
+- Generated captions sync to their own layer (#29); "cuts mid-word" only judges a layer's own take.
+- Downloads trust `PROMOSHOT_CA_BUNDLE` / `SSL_CERT_FILE`; `PROMOSHOT_SOUNDS_MIRROR` (#30). Broken Q8 Kokoro audio is refused and the fix named; the FP32 `kokoro-en` package stands in for it (#31). Volume taper documented (#35).
+
 ## 0.4.9 — 2026-11-27
 
 - Updated `local-tts-core` to `69dcba0da` (core, catalog, Kokoro/Piper/VITS, and English pronunciation fixes).
