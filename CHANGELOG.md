@@ -2,7 +2,7 @@
 
 Releases follow `0.MINOR.PATCH` until 1.0: MINOR moves for a new format rung (`minReaderVersion`), a new tool, or user/agent-visible behaviour changes; PATCH is for fixes and packaging updates.
 
-## 0.9.0 — unreleased
+## 0.8.1 — 2026-11-29
 
 - `promo story` follow-ups from a real 12-scene episode (#41): any object in `scenes.json` may carry `"tall": {…}` (or `"wide"`) whose fields replace its own in that cut — a re-shot reel scene with its own lines, camera and pops, a title placed differently; title and end cards take `img` (a picture under them) and `pos` with a safe inset, a narrower fit on a side, and long titles break into balanced lines; the hook and the song take `trimStart`/`trimEnd` and, sharing one file, become two cuts of one resource; `song.sung` (the provider's lyrics text, or a file of it) writes its line stamps onto the take; `voiceSpeed` and a line's `speed`; pop `sfx`, `kind: "shout"`, song `pops` and a `pulse` for its stills; a `bed` looped under the show and ducked by every line.
 - A take's `sung` line stamps are read on a take with no provider too (an already-bought song imported as a file, #32).
