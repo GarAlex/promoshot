@@ -97,6 +97,47 @@ pub struct LoudnessMeter {
     total_energy: f64,
     total_frames: usize,
     peak: f32,
+    /// The last [`TP_TAPS`] samples of each channel, newest first, for the
+    /// 4× interpolation the true peak reads.
+    history: Vec<[f64; TP_TAPS]>,
+    true_peak: f64,
+}
+
+/// Taps per phase of the true-peak interpolator.
+const TP_TAPS: usize = 12;
+
+/// BS.1770-4 Annex 2's true peak: the signal 4× oversampled through a
+/// low-pass at the original Nyquist, 48 taps in 4 phases of 12 — a
+/// Blackman-windowed sinc, each phase summing to one.
+fn true_peak_phases() -> &'static [[f64; TP_TAPS]; 4] {
+    static PHASES: std::sync::OnceLock<[[f64; TP_TAPS]; 4]> = std::sync::OnceLock::new();
+    PHASES.get_or_init(|| {
+        let n = 4 * TP_TAPS;
+        let centre = (n - 1) as f64 / 2.0;
+        let mut taps = vec![0.0f64; n];
+        for (m, tap) in taps.iter_mut().enumerate() {
+            let x = (m as f64 - centre) / 4.0;
+            let sinc = if x.abs() < 1e-12 {
+                1.0
+            } else {
+                (std::f64::consts::PI * x).sin() / (std::f64::consts::PI * x)
+            };
+            let w = 2.0 * std::f64::consts::PI * m as f64 / (n - 1) as f64;
+            let window = 0.42 - 0.5 * w.cos() + 0.08 * (2.0 * w).cos();
+            *tap = sinc * window;
+        }
+        let mut phases = [[0.0f64; TP_TAPS]; 4];
+        for (p, phase) in phases.iter_mut().enumerate() {
+            for (k, value) in phase.iter_mut().enumerate() {
+                *value = taps[4 * k + p];
+            }
+            let sum: f64 = phase.iter().sum();
+            for value in phase.iter_mut() {
+                *value /= sum;
+            }
+        }
+        phases
+    })
 }
 
 impl LoudnessMeter {
@@ -119,6 +160,8 @@ impl LoudnessMeter {
             total_energy: 0.0,
             total_frames: 0,
             peak: 0.0,
+            history: vec![[0.0; TP_TAPS]; channels],
+            true_peak: 0.0,
         })
     }
 
@@ -126,6 +169,15 @@ impl LoudnessMeter {
     pub fn push(&mut self, samples: &[f32]) {
         for frame in samples.chunks_exact(self.channels) {
             let mut energy = 0.0;
+            let phases = true_peak_phases();
+            for (value, history) in frame.iter().zip(self.history.iter_mut()) {
+                history.copy_within(0..TP_TAPS - 1, 1);
+                history[0] = *value as f64;
+                for phase in phases {
+                    let y: f64 = phase.iter().zip(history.iter()).map(|(h, x)| h * x).sum();
+                    self.true_peak = self.true_peak.max(y.abs());
+                }
+            }
             for (value, (shelf, high_pass)) in frame.iter().zip(self.state.iter_mut()) {
                 self.peak = self.peak.max(value.abs());
                 let weighted =
@@ -147,6 +199,53 @@ impl LoudnessMeter {
     /// The largest absolute sample so far.
     pub fn peak(&self) -> f32 {
         self.peak
+    }
+
+    /// The true peak so far in dBTP (BS.1770-4 Annex 2, 4× oversampled):
+    /// where the waveform between the samples goes, which a lossy encode
+    /// or a DAC reaches — at or above the sample peak. None for silence.
+    pub fn true_peak_db(&self) -> Option<f64> {
+        let peak = self.true_peak.max(self.peak as f64);
+        (peak > 0.0).then(|| 20.0 * peak.log10())
+    }
+
+    /// Loudness range in LU (EBU Tech 3342): the spread of the 3 s
+    /// short-term loudness, every 100 ms, between its 10th and 95th
+    /// percentiles, silence (−70 LUFS) and anything 20 LU under the mean
+    /// gated out. None for less than 3 s of sound.
+    pub fn loudness_range(&self) -> Option<f64> {
+        const WINDOW: usize = 30;
+        if self.sub_blocks.len() < WINDOW {
+            return None;
+        }
+        let frames = (WINDOW * self.step) as f64;
+        let mut sum: f64 = self.sub_blocks[..WINDOW].iter().sum();
+        let mut powers = vec![sum / frames];
+        for i in WINDOW..self.sub_blocks.len() {
+            sum += self.sub_blocks[i] - self.sub_blocks[i - WINDOW];
+            powers.push(sum.max(0.0) / frames);
+        }
+        let loudness = |power: f64| -0.691 + 10.0 * power.log10();
+        let gated: Vec<f64> = powers
+            .into_iter()
+            .filter(|p| *p > 0.0 && loudness(*p) > -70.0)
+            .collect();
+        if gated.is_empty() {
+            return None;
+        }
+        let relative = loudness(gated.iter().sum::<f64>() / gated.len() as f64) - 20.0;
+        let mut kept: Vec<f64> = gated
+            .into_iter()
+            .map(loudness)
+            .filter(|l| *l > relative)
+            .collect();
+        if kept.is_empty() {
+            return None;
+        }
+        kept.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let at =
+            |q: f64| kept[((q * (kept.len() - 1) as f64).round() as usize).min(kept.len() - 1)];
+        Some(at(0.95) - at(0.10))
     }
 
     /// Integrated loudness in LUFS so far — `None` for silence (nothing
@@ -204,6 +303,7 @@ impl LoudnessMeter {
                 peak_db,
                 gain_db: 0.0,
                 held_by_peaks: false,
+                limited_lufs: None,
             };
         };
         let wanted = target_lufs - loudness;
@@ -224,6 +324,7 @@ impl LoudnessMeter {
             peak_db,
             gain_db: gain.clamp(-MAX_GAIN_DB, MAX_GAIN_DB),
             held_by_peaks,
+            limited_lufs: None,
         }
     }
 }
@@ -240,12 +341,17 @@ pub struct NormalizePlan {
     pub gain_db: f64,
     /// The peak ceiling, not the ±24 dB range, is what held the gain.
     pub held_by_peaks: bool,
+    /// With a limiter after the gain: the loudness measured through it,
+    /// which is where the take lands (the limiter shaves what the gain
+    /// alone would reach).
+    pub limited_lufs: Option<f64>,
 }
 
 impl NormalizePlan {
     /// The loudness the take lands on.
     pub fn reaches_lufs(&self) -> Option<f64> {
-        self.measured_lufs.map(|m| m + self.gain_db)
+        self.limited_lufs
+            .or_else(|| self.measured_lufs.map(|m| m + self.gain_db))
     }
 
     /// How many LU short of the target it lands, when that is more than
@@ -494,5 +600,53 @@ mod tests {
                 .measured_lufs
                 .is_none()
         );
+    }
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+
+    fn tone(amplitude: f64, hz: f64, seconds: f64, phase: f64) -> Vec<f32> {
+        (0..(seconds * 48_000.0) as usize)
+            .flat_map(|i| {
+                let v = (amplitude
+                    * (2.0 * std::f64::consts::PI * hz * i as f64 / 48_000.0 + phase).sin())
+                    as f32;
+                [v, v]
+            })
+            .collect()
+    }
+
+    /// A steady tone has no range; ten seconds loud then ten quiet, 12 dB
+    /// apart, have about 12 LU of it.
+    #[test]
+    fn loudness_range_reads_the_spread() {
+        let mut meter = LoudnessMeter::new(2, 48_000.0).unwrap();
+        meter.push(&tone(0.1, 1000.0, 20.0, 0.0));
+        assert!(meter.loudness_range().unwrap() < 0.1);
+        let mut meter = LoudnessMeter::new(2, 48_000.0).unwrap();
+        meter.push(&tone(0.4, 1000.0, 10.0, 0.0));
+        meter.push(&tone(0.1, 1000.0, 10.0, 0.0));
+        let range = meter.loudness_range().unwrap();
+        assert!((range - 12.0).abs() < 1.0, "{range}");
+        let mut short = LoudnessMeter::new(2, 48_000.0).unwrap();
+        short.push(&tone(0.1, 1000.0, 2.0, 0.0));
+        assert_eq!(short.loudness_range(), None);
+    }
+
+    /// A tone at a quarter of the rate, sampled 45° off its crests, has
+    /// sample peaks 3 dB under its true peak, which the meter finds.
+    #[test]
+    fn the_true_peak_finds_what_lies_between_samples() {
+        let mut meter = LoudnessMeter::new(2, 48_000.0).unwrap();
+        meter.push(&tone(0.5, 12_000.0, 1.0, std::f64::consts::FRAC_PI_4));
+        let sample_db = 20.0 * (meter.peak() as f64).log10();
+        let true_db = meter.true_peak_db().unwrap();
+        assert!(
+            (sample_db - (20.0 * 0.5f64.log10() - 3.01)).abs() < 0.1,
+            "{sample_db}"
+        );
+        assert!((true_db - 20.0 * 0.5f64.log10()).abs() < 0.3, "{true_db}");
     }
 }

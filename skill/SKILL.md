@@ -137,6 +137,10 @@ its defaults are the source of the first, the person of the second.
      captions land on those boundaries.
    - `promo_media_scenes` — scene-change cuts and the shots between
      them; the cut list when the footage has no silence gaps.
+   - `promo_loudness` (headless) — LUFS, loudness range and true peak per layer
+     and for the whole mix, with a `target` check. Narration under music
+     wants a `normalize` and a `limiter` on the voice; check the mix here
+     before rendering.
    - `promo_beats` — a song's tempo, beats, downbeats and
      sections; on a project it is cached in `Resources/.beats/` and stays
      the answer (the app measures into the same cache when it opens the

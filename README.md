@@ -310,7 +310,8 @@ its id — the handle the editing tools take),
 `promo_media_probe`, `promo_media_turntable` (a model seen from around),
 `promo_media_filmstrip` (a contact sheet of a SOURCE clip, times per cell),
 `promo_media_silences` (silence spans and their inverse) and
-`promo_media_scenes` (scene cuts and the shots between them), so an agent
+`promo_media_scenes` (scene cuts and the shots between them) and
+`promo_loudness` (LUFS, range and true peak per layer and for the mix), so an agent
 knows what footage holds before composing with it; the editor trio,
 `promo_init`, `promo_upsert_layer` and `promo_upsert_keyframe`: create a
 project, add image/video/caption layers with placements, then animate —
@@ -566,12 +567,19 @@ list (a player's chapter menu); `inspect` lists them all.
 
 ## Audio effects
 
-A video or audio resource may carry `audioEffects` — `compressor` and
-one-band `eq` entries, applied in list order before the mix, and
-`normalize`, which moves the whole resource to a target loudness (ITU
-BS.1770 LUFS, pauses gated out) with one static gain at the end of the
-chain. The apps' exports and their live preview take the same effects,
-and the core plans the normalize gain for every host.
+A video or audio resource may carry `audioEffects` — `compressor` (with
+`makeupDb`) and one-band `eq` entries, applied in list order before the
+mix; a dynamic `deesser`; `normalize`, which moves the whole resource to a
+target loudness (ITU BS.1770 LUFS, pauses gated out) with one static gain;
+and a lookahead `limiter` last, which also lets a normalize reach its
+target on peaky speech. The apps' exports and their live preview take the
+same effects; the de-esser, the normalize and the limiter are the core's
+arithmetic in every host.
+
+`promo loudness <project>` (MCP `promo_loudness`) reads what the mix
+hears: per layer and for the whole mix, integrated LUFS, loudness range,
+sample and true peak, and each normalize's gain. `--target -16
+[--tolerance 1.5]` exits 1 when the mix is outside it.
 
 ## Chroma key
 

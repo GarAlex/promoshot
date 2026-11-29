@@ -1117,7 +1117,6 @@ fn decode_input(
         AudioSource::VoiceClip(_) => None,
     };
     let effects: Option<String> = chain.and_then(promo_media::effects_chain);
-    let normalize = chain.and_then(promo_media::loudness::normalize_target);
     let speed = if input.speed.is_finite() {
         input.speed.clamp(0.1, 10.0)
     } else {
@@ -1146,26 +1145,22 @@ fn decode_input(
     let Some(mut audio) = decoded else {
         return Ok(None);
     };
+    // The core's stages — de-essers, normalize's gain, the limiter — on
+    // the chain's output, the passes the apps' stems run too.
     let mut plan = None;
-    if let Some(target) = normalize {
-        let frame = |source: f64| (source.max(0.0) / speed * SAMPLE_RATE as f64).round() as usize;
-        let spans: Option<Vec<(usize, usize)>> = input.included_ranges.as_ref().map(|ranges| {
-            ranges
-                .iter()
-                .map(|r| (frame(r.start), frame(r.end)))
-                .collect()
-        });
-        plan = promo_media::loudness::normalize_plan(
-            &audio.samples,
-            CHANNELS as usize,
-            SAMPLE_RATE as f64,
-            target,
-            spans.as_deref(),
-        );
-        let gain = 10f32.powf(plan.map_or(0.0, |p| p.gain_db) as f32 / 20.0);
-        for sample in &mut audio.samples {
-            *sample *= gain;
-        }
+    let frame = |source: f64| (source.max(0.0) / speed * SAMPLE_RATE as f64).round() as usize;
+    let spans: Option<Vec<(usize, usize)>> = input.included_ranges.as_ref().map(|ranges| {
+        ranges
+            .iter()
+            .map(|r| (frame(r.start), frame(r.end)))
+            .collect()
+    });
+    if let Some(finisher) = chain.and_then(|chain| {
+        promo_media::dynamics::Finisher::new(chain, CHANNELS as usize, SAMPLE_RATE as f64, spans)
+    }) {
+        let (samples, finished) = finisher.run(&audio.samples);
+        audio.samples = samples;
+        plan = finished;
     }
     Ok(Some((audio, speed, plan)))
 }
@@ -1215,8 +1210,8 @@ pub fn normalize_findings(project: &Project) -> Vec<String> {
         let why = if plan.held_by_peaks {
             format!(
                 "the take's peaks ({:+.1} dBFS) leave no room under the {} dBFS ceiling, so it \
-                 is turned up only as far as they allow; lower the target, or tame the peaks \
-                 with a compressor first",
+                 is turned up only as far as they allow; add a limiter after it \
+                 ({{\"kind\": \"limiter\"}}), or lower the target",
                 plan.peak_db.unwrap_or(0.0),
                 promo_media::loudness::PEAK_CEILING_DB
             )
@@ -1233,6 +1228,189 @@ pub fn normalize_findings(project: &Project) -> Vec<String> {
         ));
     }
     found
+}
+
+/// The loudness numbers of one sound, as the mix hears it.
+#[derive(Debug, Clone, Default)]
+pub struct Loudness {
+    pub integrated_lufs: Option<f64>,
+    pub loudness_range: Option<f64>,
+    pub sample_peak_db: Option<f64>,
+    pub true_peak_db: Option<f64>,
+}
+
+impl Loudness {
+    fn measure(
+        samples: &[f32],
+        channels: usize,
+        rate: f64,
+        spans: Option<&[(usize, usize)]>,
+    ) -> Self {
+        let Some(mut meter) = promo_media::loudness::LoudnessMeter::new(channels, rate) else {
+            return Self::default();
+        };
+        for piece in promo_media::loudness::played_frames(samples, channels, spans) {
+            meter.push(piece);
+        }
+        let peak = meter.peak() as f64;
+        Self {
+            integrated_lufs: meter.integrated_lufs(),
+            loudness_range: meter.loudness_range(),
+            sample_peak_db: (peak > 0.0).then(|| 20.0 * peak.log10()),
+            true_peak_db: meter.true_peak_db(),
+        }
+    }
+
+    fn to_json(&self) -> serde_json::Value {
+        let round = |v: Option<f64>| v.map(|v| (v * 10.0).round() / 10.0);
+        serde_json::json!({
+            "integratedLufs": round(self.integrated_lufs),
+            "loudnessRange": round(self.loudness_range),
+            "samplePeakDb": round(self.sample_peak_db),
+            "truePeakDb": round(self.true_peak_db),
+        })
+    }
+
+    fn to_text(&self) -> String {
+        let show =
+            |v: Option<f64>, unit: &str| v.map_or("—".to_string(), |v| format!("{v:.1} {unit}"));
+        format!(
+            "{}, range {}, peak {} (true {})",
+            show(self.integrated_lufs, "LUFS"),
+            show(self.loudness_range, "LU"),
+            show(self.sample_peak_db, "dBFS"),
+            show(self.true_peak_db, "dBTP")
+        )
+    }
+}
+
+/// One sounding layer's loudness: its resource through its effects, over
+/// the part of it the layer plays, and the normalize it carries.
+#[derive(Debug, Clone)]
+pub struct LayerLoudness {
+    pub layer_id: String,
+    pub name: String,
+    pub resource_id: Option<String>,
+    pub loudness: Loudness,
+    pub normalize: Option<promo_media::loudness::NormalizePlan>,
+}
+
+/// `promo loudness`: every sounding layer and the whole mix (issue #38).
+#[derive(Debug, Clone, Default)]
+pub struct LoudnessReport {
+    pub layers: Vec<LayerLoudness>,
+    pub mix: Option<Loudness>,
+}
+
+impl LoudnessReport {
+    pub fn to_json(&self) -> serde_json::Value {
+        let layers: Vec<serde_json::Value> = self
+            .layers
+            .iter()
+            .map(|l| {
+                let mut v = l.loudness.to_json();
+                v["layer"] = serde_json::json!(l.layer_id);
+                v["name"] = serde_json::json!(l.name);
+                v["resource"] = serde_json::json!(l.resource_id);
+                if let Some(plan) = &l.normalize {
+                    v["normalize"] = serde_json::json!({
+                        "targetLufs": plan.target_lufs,
+                        "gainDb": (plan.gain_db * 10.0).round() / 10.0,
+                        "reachesLufs": plan.reaches_lufs().map(|r| (r * 10.0).round() / 10.0),
+                        "heldByPeaks": plan.held_by_peaks,
+                    });
+                }
+                v
+            })
+            .collect();
+        serde_json::json!({
+            "layers": layers,
+            "mix": self.mix.as_ref().map(Loudness::to_json),
+        })
+    }
+
+    pub fn to_text(&self) -> String {
+        let mut out = String::new();
+        for l in &self.layers {
+            out.push_str(&format!("layer \"{}\": {}", l.name, l.loudness.to_text()));
+            if let Some(plan) = &l.normalize {
+                out.push_str(&format!(
+                    " — normalized by {:+.1} dB toward {:.1} LUFS",
+                    plan.gain_db, plan.target_lufs
+                ));
+                if let Some(short) = plan.short_by() {
+                    out.push_str(&format!(", {short:.1} LU short"));
+                }
+            }
+            out.push('\n');
+        }
+        match &self.mix {
+            Some(mix) => out.push_str(&format!("mix: {}", mix.to_text())),
+            None => out.push_str("mix: silent"),
+        }
+        out
+    }
+}
+
+/// The loudness of every sounding layer (only those playing `resource`,
+/// when named) and of the whole mix.
+pub fn loudness_report(
+    project: &Project,
+    resource: Option<&str>,
+) -> Result<LoudnessReport, String> {
+    const SAMPLE_RATE: f64 = 48_000.0;
+    let registry = Registry::with_defaults();
+    let reader = registry.audio_reader();
+    let renderable = |layer: &promo_model::ProjectLayer| -> bool {
+        match layer.resource_id.as_deref() {
+            Some(id) => !project.is_missing(id),
+            None => true,
+        }
+    };
+    let lowered = project.meta.lowered();
+    let (inputs, _) = promo_timeline::audio_graph(&lowered, &renderable);
+    let mut report = LoudnessReport::default();
+    for input in &inputs {
+        let resource_id = match &input.source {
+            promo_timeline::AudioSource::Resource(id) => Some(id.clone()),
+            promo_timeline::AudioSource::VoiceClip(_) => None,
+        };
+        if resource.is_some() && resource_id.as_deref() != resource {
+            continue;
+        }
+        let Some((audio, speed, plan)) = decode_input(project, reader, input)? else {
+            continue;
+        };
+        let frame = |source: f64| (source.max(0.0) / speed * SAMPLE_RATE).round() as usize;
+        let spans: Option<Vec<(usize, usize)>> = input.included_ranges.as_ref().map(|ranges| {
+            ranges
+                .iter()
+                .map(|r| (frame(r.start), frame(r.end)))
+                .collect()
+        });
+        let name = lowered
+            .layers
+            .iter()
+            .flatten()
+            .find(|l| l.id == input.layer_id)
+            .map_or(input.layer_id.clone(), |l| l.name.clone());
+        report.layers.push(LayerLoudness {
+            layer_id: input.layer_id.clone(),
+            name,
+            resource_id,
+            loudness: Loudness::measure(&audio.samples, 2, SAMPLE_RATE, spans.as_deref()),
+            normalize: plan,
+        });
+    }
+    if let Some(mix) = build_soundtrack(project, project.duration())? {
+        report.mix = Some(Loudness::measure(
+            &mix.samples,
+            mix.channels as usize,
+            mix.sample_rate as f64,
+            None,
+        ));
+    }
+    Ok(report)
 }
 
 /// The composition's soundtrack: the apps' mix graph (`audio_inputs` —

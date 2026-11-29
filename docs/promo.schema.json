@@ -114,6 +114,13 @@
             "null"
           ]
         },
+        "ceilingDb": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "frequencyHz": {
           "format": "double",
           "type": [
@@ -131,6 +138,20 @@
         "kind": {
           "$ref": "#/$defs/AudioEffectKind",
           "default": "none"
+        },
+        "lookaheadMs": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "makeupDb": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
         },
         "ratio": {
           "format": "double",
@@ -175,7 +196,9 @@
         "none",
         "normalize",
         "compressor",
-        "eq"
+        "eq",
+        "deesser",
+        "limiter"
       ],
       "type": "string"
     },

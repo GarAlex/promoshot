@@ -1604,8 +1604,17 @@ carries `minReaderVersion: 20` — an older reader drops the list on save.
 Audio effects (rung 21). A video or audio resource may carry
 `"audioEffects": [ ... ]`, applied before the mix, compressor and eq in
 list order: `{ "kind": "compressor", "thresholdDb": -18, "ratio": 3,
-"attackMs": 20, "releaseMs": 250 }`, `{ "kind": "eq", "frequencyHz":
-1000, "widthOctaves": 1, "gainDb": 3 }` (one band per entry).
+"attackMs": 20, "releaseMs": 250, "makeupDb": 4 }` (makeup 0…24 dB, after
+the compression), `{ "kind": "eq", "frequencyHz": 1000, "widthOctaves":
+1, "gainDb": 3 }` (one band per entry). Then, whatever their place in the
+list, the core's own stages in this order — the same samples in every
+host: each `{ "kind": "deesser", "frequencyHz": 6500, "widthOctaves": 1,
+"thresholdDb": -28, "ratio": 4, "attackMs": 2, "releaseMs": 60 }` (only
+the band around the frequency is turned down, only while it is over the
+threshold — a static eq cut dulls every vowel), then normalize's gain,
+then `{ "kind": "limiter", "ceilingDb": -1, "releaseMs": 50,
+"lookaheadMs": 5 }` last: no sample leaves above the ceiling (sample
+peak; check true peak with `promo loudness`).
 `{ "kind": "normalize", "targetLufs": -16 }` is one static gain at the
 end of the chain, wherever it sits in the list: the part of the
 resource each layer plays (its media cut and trims; the whole file when
@@ -1614,8 +1623,12 @@ loudness (pauses gated out) and moved to the target, its peak held
 under -1.5 dBFS and the gain within ±24 dB. A take whose peaks are
 already over the ceiling is never turned down to meet it when it was
 asked to come up; validate warns when a normalize lands more than 1 LU
-short, and says which limit held it. Headless mixes with ffmpeg's filters and the
-apps with AVAudioEngine, and the core plans the normalize gain for both.
+short, and says which limit held it. With a limiter in the chain the
+peak ceiling does not hold the gain: the take is measured through the
+limiter and moved until it lands within 0.3 LU of the target — the one
+step that brings peaky speech to -16 or -14. Headless runs the compressor
+and eq with ffmpeg's filters and the apps with AVAudioEngine (within
+1 LU of each other); the core's stages are the core's in both.
 An unknown kind reads as `none` and is skipped. A project with any
 effect carries `minReaderVersion: 21`.
 

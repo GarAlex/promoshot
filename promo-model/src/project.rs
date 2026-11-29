@@ -1247,7 +1247,9 @@ tolerant_enum!(
         (None, "none"),
         (Normalize, "normalize"),
         (Compressor, "compressor"),
-        (Eq, "eq")
+        (Eq, "eq"),
+        (DeEsser, "deesser"),
+        (Limiter, "limiter")
     ]
 );
 
@@ -1261,12 +1263,14 @@ impl Default for AudioEffectKind {
 
 /// One effect in a resource's audio chain, applied before the mix:
 /// `compressor` (`thresholdDb` -18, `ratio` 3, `attackMs` 20, `releaseMs`
-/// 250) and `eq` (one band: `frequencyHz`, `widthOctaves` 1, `gainDb`) in
-/// list order, then `normalize` (`targetLufs`, default -16) as one static
-/// gain wherever it is listed — the whole resource through the other
-/// effects, measured by `promo_media::loudness`. Headless runs ffmpeg's
-/// filters and the apps AVAudioEngine; the normalize gain is the core's
-/// for both.
+/// 250, `makeupDb` 0) and `eq` (one band: `frequencyHz`, `widthOctaves` 1,
+/// `gainDb`) in list order — headless through ffmpeg's filters, the apps
+/// through AVAudioEngine. Then the core's own stages, the same samples in
+/// every host (`promo_media::dynamics`): each `deesser` (`frequencyHz`
+/// 6500, `widthOctaves` 1, `thresholdDb` -28, `ratio` 4, `attackMs` 2,
+/// `releaseMs` 60), then `normalize` (`targetLufs`, default -16) as one
+/// static gain wherever it is listed, then a `limiter` (`ceilingDb` -1,
+/// `releaseMs` 50, `lookaheadMs` 5) last.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioEffect {
@@ -1288,6 +1292,35 @@ pub struct AudioEffect {
     pub width_octaves: Option<f64>,
     #[serde(default, skip_serializing_if = "is_none")]
     pub gain_db: Option<f64>,
+    /// A compressor's makeup gain, dB 0…24.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub makeup_db: Option<f64>,
+    /// A limiter's ceiling, sample peak dBFS −24…0.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub ceiling_db: Option<f64>,
+    /// How far ahead a limiter looks, ms 0.5…20.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub lookahead_ms: Option<f64>,
+}
+
+impl AudioEffect {
+    /// An effect of `kind` with every setting at its default.
+    pub fn of(kind: AudioEffectKind) -> Self {
+        Self {
+            kind,
+            target_lufs: None,
+            threshold_db: None,
+            ratio: None,
+            attack_ms: None,
+            release_ms: None,
+            frequency_hz: None,
+            width_octaves: None,
+            gain_db: None,
+            makeup_db: None,
+            ceiling_db: None,
+            lookahead_ms: None,
+        }
+    }
 }
 
 // A marker's role. Tolerant: a kind a newer build adds reads as a plain

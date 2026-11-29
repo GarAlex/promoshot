@@ -13,6 +13,7 @@ pub mod activity;
 pub mod beats;
 pub mod conformance;
 pub mod dsp;
+pub mod dynamics;
 pub mod ffmpeg;
 pub mod loudness;
 pub mod lut;
@@ -265,15 +266,27 @@ pub fn effects_chain(effects: &[promo_model::AudioEffect]) -> Option<String> {
             // Normalize is not a filter: one static gain at the end of the
             // chain, measured by `loudness` on what the chain produced —
             // the same gain the apps apply (review 2026-09-27, P2-30).
-            AudioEffectKind::None | AudioEffectKind::Normalize | AudioEffectKind::Unknown(_) => {}
+            // The core's own stages run after the chain, on its output
+            // (`dynamics::PostChain`), the same samples in every host.
+            AudioEffectKind::None
+            | AudioEffectKind::Normalize
+            | AudioEffectKind::DeEsser
+            | AudioEffectKind::Limiter
+            | AudioEffectKind::Unknown(_) => {}
             AudioEffectKind::Compressor => {
                 let threshold = effect.threshold_db.unwrap_or(-18.0).clamp(-60.0, 0.0);
                 let ratio = effect.ratio.unwrap_or(3.0).clamp(1.0, 20.0);
                 let attack = effect.attack_ms.unwrap_or(20.0).clamp(0.01, 2000.0);
                 let release = effect.release_ms.unwrap_or(250.0).clamp(0.01, 9000.0);
-                stages.push(format!(
+                let makeup = effect.makeup_db.unwrap_or(0.0).clamp(0.0, 24.0);
+                let mut stage = format!(
                     "acompressor=threshold={threshold}dB:ratio={ratio}:attack={attack}:release={release}"
-                ));
+                );
+                if makeup > 0.0 {
+                    // ffmpeg's makeup is a linear factor, 1…64.
+                    stage += &format!(":makeup={}", 10f64.powf(makeup / 20.0));
+                }
+                stages.push(stage);
             }
             AudioEffectKind::Eq => {
                 let Some(frequency) = effect.frequency_hz else {
@@ -525,17 +538,7 @@ mod effects_tests {
     use promo_model::{AudioEffect, AudioEffectKind};
 
     fn effect(kind: AudioEffectKind) -> AudioEffect {
-        AudioEffect {
-            kind,
-            target_lufs: None,
-            threshold_db: None,
-            ratio: None,
-            attack_ms: None,
-            release_ms: None,
-            frequency_hz: None,
-            width_octaves: None,
-            gain_db: None,
-        }
+        AudioEffect::of(kind)
     }
 
     /// The chain is the effects in order, defaults filled, unknowns

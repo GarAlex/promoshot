@@ -94,6 +94,13 @@ pub const HOST_DIFFERENCES: &[Difference] = &[
               (an agent sets the block with promo_apply); its promo_midi is MIDI.md slice 3a",
     },
     Difference {
+        tool: "promo_loudness",
+        aspect: Aspect::Tool,
+        only: Host::Headless,
+        why: "the headless mix's meter; the app's stems run the same core stages and \
+              report no loudness of their own yet",
+    },
+    Difference {
         tool: "promo_render_still",
         aspect: Aspect::Argument("proxy"),
         only: Host::Headless,
@@ -506,6 +513,20 @@ pub fn tools(host: Host) -> Vec<Value> {
                     "provider": { "type": "string" }
                 },
                 "required": [] }
+        }),
+        json!({
+            "name": "promo_loudness",
+            "description": "Loudness as the mix hears it, per sounding layer and for the mix: \
+                integrated LUFS, range (LU), sample and true peak, each normalize's gain. \
+                `target` (± `tolerance`, default 1.5 LU) says if the mix is within it.",
+            "inputSchema": { "type": "object",
+                "properties": {
+                    "project": project,
+                    "resource": { "type": "string" },
+                    "target": { "type": "number" },
+                    "tolerance": { "type": "number" }
+                },
+                "required": ["project"] }
         }),
         json!({
             "name": "promo_media_scenes",
@@ -989,6 +1010,7 @@ pub fn annotations(host: Host, name: &str) -> Value {
         "promo_media_probe" => ("Facts about a media file", true, false, true, false),
         "promo_media_silences" => ("Where a recording goes quiet", true, false, true, false),
         "promo_media_scenes" => ("Where a clip cuts", true, false, true, false),
+        "promo_loudness" => ("How loud the mix is", true, false, true, false),
         // Writes the analysis into a project's cache, and only there.
         "promo_beats" => ("The beats of a song", false, false, true, false),
         "promo_transcribe" => ("Words from a recording", true, false, true, false),

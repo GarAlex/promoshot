@@ -445,6 +445,32 @@ where
             media_fence(args, config)?;
             media::scenes(args)
         }
+        "promo_loudness" => {
+            let project = fenced_project(args, config)?;
+            let mut argv = vec!["loudness".to_string(), project, "--json".into()];
+            if let Some(id) = args.get("resource").and_then(Value::as_str) {
+                argv.extend(["--resource".into(), id.to_string()]);
+            }
+            let answer = run(config, &argv)?;
+            // The target is judged here: the CLI's exit 1 for a mix
+            // outside it is for scripts, not an error to an agent.
+            let Some(target) = args.get("target").and_then(Value::as_f64) else {
+                return Ok(answer);
+            };
+            let tolerance = args
+                .get("tolerance")
+                .and_then(Value::as_f64)
+                .unwrap_or(1.5)
+                .abs();
+            let mut value: Value = serde_json::from_str(&answer).map_err(|e| e.to_string())?;
+            let mix = value.pointer("/mix/integratedLufs").and_then(Value::as_f64);
+            value["target"] = serde_json::json!({
+                "lufs": target,
+                "tolerance": tolerance,
+                "within": mix.is_some_and(|m| (m - target).abs() <= tolerance),
+            });
+            Ok(value.to_string())
+        }
         "promo_beats" => {
             let target = if args.get("project").is_some() {
                 fenced_project(args, config)?
@@ -1071,6 +1097,7 @@ mod tests {
                 "promo_media_silences",
                 "promo_beats",
                 "promo_words",
+                "promo_loudness",
                 "promo_media_scenes",
                 "promo_transcribe",
                 "promo_init",
@@ -1271,15 +1298,16 @@ mod tests {
             // renders and setLanguages and setTranslation, 2.9 KB;
             // 55,500 since promo_speak's `language`, 0.15 KB;
             // 56,000 since forkComposition and inComposition's `language`, 0.45 KB;
-            // 56,300 since promo_speak's `lyria` songs, 0.25 KB.
-            bytes < 56_300,
+            // 56,300 since promo_speak's `lyria` songs, 0.25 KB;
+            // 56,850 since promo_loudness (issue #38), 0.5 KB with its annotations.
+            bytes < 56_850,
             "tools/list is {bytes} bytes; it was 118,533 before the type graph came out, \
              and every request pays for it"
         );
         // And the ceiling is not met by dropping tools or their prose.
         let tools = Value::Array(contract::tools(Host::Headless));
         let tools = tools.as_array().unwrap();
-        assert_eq!(tools.len(), 30);
+        assert_eq!(tools.len(), 31);
         assert!(
             tools
                 .iter()

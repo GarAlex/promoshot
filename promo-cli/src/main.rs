@@ -76,6 +76,15 @@ USAGE:
         chords (the rest), mixed into the take. --as is lego's track_name
         (strings, synth, keyboard, drums…; else read from the caption). Needs
         the music model installed; without it, it says so
+    promo loudness <project-dir> [--resource <id>] [--target <lufs>]
+                  [--tolerance <lu>] [--json]
+        loudness as the mix hears it: per sounding layer (its resource
+        through its effects, over the part it plays) and for the whole
+        mix — integrated LUFS (BS.1770, gated), loudness range (LU),
+        sample and true peak (dBTP), and the gain a normalize applies.
+        With --target, exit 1 when the mix is outside it by more than the
+        tolerance (default 1.5 LU) — the check before a platform that
+        normalizes to about -14/-16 LUFS
     promo sounds [list | install generaluser]
         the sound banks MIDI renders with (PROMOSHOT_SOUNDS, else the
         per-user folder); install fetches GeneralUser GS and its licence
@@ -142,7 +151,12 @@ OPTIONS (`promo <command> --help` lists the ones a command takes):
     --name <text>  resource add: its display name (default: the file's name)
     --resource <id>
                    beats, words: the project's resource to measure (default:
-                   the beat clock's song / the take a speech value names)
+                   the beat clock's song / the take a speech value names);
+                   loudness: only the layers that play it
+    --target <lufs>
+                   loudness: the mix's target; exit 1 when it is outside
+    --tolerance <lu>
+                   loudness, with --target: how far off passes (default 1.5)
     --refresh      beats, words: measure again, replacing the cached answer
     --meter <n>    beats: beats per bar, 1–16 (default 4)
     --bpm-hint <n> beats: the tempo to look near; on a project it is kept as
@@ -291,6 +305,15 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     if command == "sounds" {
         println!("{}", sounds(rest)?);
         return Ok(ExitCode::SUCCESS);
+    }
+    if command == "loudness" {
+        let (answer, within) = loudness(rest)?;
+        println!("{answer}");
+        return Ok(if within {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
     }
     if command == "music" {
         println!("{}", music(rest)?);
@@ -1395,6 +1418,82 @@ fn beats(args: &[String]) -> Result<String, String> {
 /// and spends nothing). `--timeline` adds the times on the output timeline
 /// through the first layer that plays the take; `--prune` removes records
 /// no file in Resources/ has.
+/// `promo loudness`: the project's loudness as the mix hears it, and
+/// whether the mix is within a target (issue #38).
+fn loudness(args: &[String]) -> Result<(String, bool), String> {
+    let mut dir: Option<PathBuf> = None;
+    let mut resource: Option<String> = None;
+    let mut target: Option<f64> = None;
+    let mut tolerance = 1.5;
+    let mut json = false;
+    let mut i = 0;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        let value = || {
+            args.get(i + 1)
+                .cloned()
+                .ok_or_else(|| format!("{flag}: expected a value"))
+        };
+        let number = |text: String| {
+            text.parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| format!("{flag}: expected a number, got `{text}`"))
+        };
+        match flag {
+            "--json" => json = true,
+            "--resource" => {
+                resource = Some(value()?);
+                i += 1;
+            }
+            "--target" => {
+                target = Some(number(value()?)?);
+                i += 1;
+            }
+            "--tolerance" => {
+                tolerance = number(value()?)?.abs();
+                i += 1;
+            }
+            other if other.starts_with("--") => {
+                return Err(format!("loudness: unknown option `{other}`"));
+            }
+            other if dir.is_none() => dir = Some(PathBuf::from(other)),
+            other => return Err(format!("loudness: unexpected `{other}`")),
+        }
+        i += 1;
+    }
+    let dir = dir.ok_or("loudness: expected a project directory")?;
+    let project = Project::open_with(&dir, promo_cli::project::Analysis::CacheOnly)?;
+    let report = promo_cli::render::loudness_report(&project, resource.as_deref())?;
+    let within = match (target, report.mix.as_ref().and_then(|m| m.integrated_lufs)) {
+        (Some(t), Some(m)) => (m - t).abs() <= tolerance,
+        (Some(_), None) => false,
+        (None, _) => true,
+    };
+    if json {
+        let mut value = report.to_json();
+        if let Some(t) = target {
+            value["target"] =
+                serde_json::json!({"lufs": t, "tolerance": tolerance, "within": within});
+        }
+        return Ok((value.to_string(), within));
+    }
+    let mut text = report.to_text();
+    if let Some(t) = target {
+        let mix = report.mix.as_ref().and_then(|m| m.integrated_lufs);
+        text.push_str(&match mix {
+            Some(m) if within => format!("\nwithin {tolerance} LU of {t} LUFS ({m:+.1} LU off)", m = m - t),
+            Some(m) => format!(
+                "\nOUTSIDE: the mix is {:.1} LUFS, {:+.1} LU from the {t} asked (tolerance {tolerance})",
+                m,
+                m - t
+            ),
+            None => "\nOUTSIDE: the mix is silent".to_string(),
+        });
+    }
+    Ok((text, within))
+}
+
 fn words(args: &[String]) -> Result<String, String> {
     use promo_model::speech::TakeTiming;
     let mut path: Option<PathBuf> = None;
