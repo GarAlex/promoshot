@@ -2608,6 +2608,18 @@
             }
           ]
         },
+        "at": {
+          "items": {
+            "format": "double",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "height": {
           "format": "double",
           "type": [
@@ -2634,6 +2646,12 @@
           "minItems": 2,
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "on": {
+          "type": [
+            "string",
             "null"
           ]
         },

@@ -1568,7 +1568,7 @@ tolerant_enum!(PlacementMode, Fit, [(Fit, "fit"), (Fill, "fill")]);
 /// every reader computes the same numbers. A placement with none of
 /// `height`/`width`/`mode` is a position-only rule: the box keeps the
 /// keyframe's own zoom and only hangs from the anchor.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct Placement {
     /// Drawn height in canvas pixels.
@@ -1588,6 +1588,17 @@ pub struct Placement {
     /// Pixels from the anchor, `[x, y]`.
     #[serde(default, skip_serializing_if = "is_none")]
     pub offset: Option<[f64; 2]>,
+    /// Art space (issue #28): the id of the image or video layer whose
+    /// picture this one sits on. With `at`, the box's anchor point stays on
+    /// that point of the host's art as the host's viewport pans and zooms
+    /// — through the ramp — and `offset` nudges from there in canvas
+    /// pixels. The box keeps its own size. Absent: canvas space, as ever.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub on: Option<String>,
+    /// The point on the host's art, `[x, y]` in 0–1 across its whole
+    /// picture (0, 0 top-left) — the same coordinates as a viewport.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub at: Option<[f64; 2]>,
 }
 
 impl Placement {
@@ -2942,6 +2953,10 @@ impl ProjectLayerKeyframe {
             || self.overshoot.is_some()
             || self.easing.is_some_and(Easing::needs_rung_48)
             || self.nodes.is_some()
+            || self
+                .placement
+                .as_ref()
+                .is_some_and(|p| p.on.is_some() || p.at.is_some())
     }
 
     /// Ramp progress `t` (0…1) through this keyframe's easing and its

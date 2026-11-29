@@ -336,6 +336,7 @@ mod schema_doc_tests {
                 mode: None,
                 anchor: Some(Anchor::Bottom),
                 offset: Some([0.0, -40.0]),
+                ..Default::default()
             }),
             left_margin: Some(90.0),
             right_margin: Some(90.0),
@@ -486,6 +487,7 @@ mod schema_doc_tests {
                 mode: Some(PlacementMode::Fit),
                 anchor: Some(Anchor::BottomRight),
                 offset: Some([0.0, -40.0]),
+                ..Default::default()
             }),
             nodes: Some(
                 [(

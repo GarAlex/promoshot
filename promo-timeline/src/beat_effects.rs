@@ -742,6 +742,7 @@ fn caption_rule(
             mode: None,
             anchor: Some(anchor),
             offset: Some([x, text.vertical_margin]),
+            ..Default::default()
         }
     });
     // Only where it hangs: a caption's size is its text.

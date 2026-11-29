@@ -654,6 +654,46 @@ fn placement_no_ops(meta: &ProjectMetadata, out: &mut Report) {
                 continue;
             };
             let at = format!("layer \"{}\" at {}s", layer.name, keyframe.time);
+            // On another layer's art (issue #28): it must name a picture
+            // layer and a point, or the box stays in canvas space.
+            if rule.on.is_some() || rule.at.is_some() {
+                let host = rule.on.as_deref().and_then(|id| {
+                    promo_model::nesting::all_layers(meta)
+                        .into_iter()
+                        .find(|l| l.id == id)
+                });
+                let fault = match (&rule.on, rule.at, host) {
+                    (None, _, _) => {
+                        Some("`at` needs `on`, the scene layer it is a point of".into())
+                    }
+                    (Some(_), None, _) => {
+                        Some("`on` needs `at`, a point of that layer's art".into())
+                    }
+                    (Some(id), _, None) => Some(format!("`on` names \"{id}\", which is no layer")),
+                    (Some(_), _, Some(h)) if h.id == layer.id => {
+                        Some("`on` names the layer itself".into())
+                    }
+                    (Some(_), _, Some(h))
+                        if !matches!(h.kind, ProjectLayerKind::Image | ProjectLayerKind::Video) =>
+                    {
+                        Some(format!(
+                            "`on` names \"{}\", a {} layer — only an image or video has art to \
+                             sit on",
+                            h.name,
+                            h.kind.as_str()
+                        ))
+                    }
+                    _ => None,
+                };
+                if let Some(fault) = fault {
+                    out.breaks(format!("{at}: {fault}; the box stays in canvas space"));
+                }
+                if layer.kind == ProjectLayerKind::Caption {
+                    out.breaks(format!(
+                        "{at}: a caption does not sit on art — `on`/`at` do nothing on it"
+                    ));
+                }
+            }
             match layer.kind {
                 // A caption's keyframes place its box (anchor and offset,
                 // blended between keyframes); its size is its fontSize.

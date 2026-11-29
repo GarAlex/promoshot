@@ -46,12 +46,13 @@ pub use beats::Grid;
 pub use frame::{bake_slab, framed_pixel_size, rotate_bgra, slab_geometry, SlabGeometry};
 pub use gradient::layer_background_gradient;
 pub use interpolation::{
-    caption_box_origin, interpolate_color_hex, layer_adjustments, layer_background_color_hex,
-    layer_caption_values, layer_effects, layer_has_tilt_keyframes, layer_is_visible,
-    layer_local_time, layer_mask_placement, layer_opacity, layer_position_waypoints,
-    layer_rotation, layer_shutter, layer_tilt_offset, layer_transform, layer_transform_along_paths,
-    ramp_seconds, settings_background_color_hex, settings_interpolated_values, CaptionValues,
-    MaskPlacement, PositionWaypoint, ResolvedAdjustments, Transform,
+    art_space_anchor, caption_box_origin, interpolate_color_hex, layer_adjustments,
+    layer_background_color_hex, layer_caption_values, layer_effects, layer_has_tilt_keyframes,
+    layer_is_visible, layer_local_time, layer_mask_placement, layer_opacity,
+    layer_position_waypoints, layer_rotation, layer_shutter, layer_tilt_offset, layer_transform,
+    layer_transform_along_paths, ramp_seconds, settings_background_color_hex,
+    settings_interpolated_values, ArtAnchor, CaptionValues, MaskPlacement, PositionWaypoint,
+    ResolvedAdjustments, Transform,
 };
 pub use layout::{
     clamped_zoom, drawing_rect, letterbox_transform, media_corner_radius, media_rect,

@@ -85,6 +85,23 @@ fn placement_aspect(
     if !layer.keyframes.iter().any(|k| k.placement.is_some()) {
         return 1.0;
     }
+    let source = shown_source_size(layer, time, resources);
+    let mut aspect = source.map_or(1.0, |s| s.width() / s.height().max(f64::EPSILON));
+    if let Some(vp) = crate::viewport::layer_viewport(layer, time) {
+        aspect *= vp[2] / vp[3].max(f64::EPSILON);
+    }
+    aspect
+}
+
+/// The pixel size of the picture a layer shows at `time` before any
+/// viewport: the active resource's (swap-aware), turned by its
+/// orientation, with its device frame baked on — what both a placement
+/// rule and an art-space point resolve against.
+fn shown_source_size(
+    layer: &ProjectLayer,
+    time: f64,
+    resources: &[promo_model::ProjectResource],
+) -> Option<promo_model::Size> {
     let resource = crate::sprite::layer_resource_id(layer, time, resources)
         .and_then(|id| resources.iter().find(|r| r.id == id))
         .or_else(|| {
@@ -117,11 +134,108 @@ fn placement_aspect(
         .map(|size| {
             crate::frame::framed_pixel_size(size, effective_frame(layer, time, resource).as_ref())
         });
-    let mut aspect = source.map_or(1.0, |s| s.width() / s.height().max(f64::EPSILON));
-    if let Some(vp) = crate::viewport::layer_viewport(layer, time) {
-        aspect *= vp[2] / vp[3].max(f64::EPSILON);
+    source
+}
+
+/// Where an art-space placement puts the layer at `time` (issue #28): the
+/// canvas point its anchor sits on — the host's art point `at`, as the
+/// host draws it now (its own placement, zoom, shift and viewport) — with
+/// the anchor's fraction of the box and the offset to add. `at` ramps
+/// between position keyframes that name the same host; a keyframe naming
+/// none (or another) holds. None when the layer is not on another's art,
+/// or the host is not an image or video layer with a known size.
+pub fn art_space_anchor(
+    layers: &[&ProjectLayer],
+    layer: &ProjectLayer,
+    time: f64,
+    defaults: &CompositionSettings,
+    resources: &[promo_model::ProjectResource],
+) -> Option<ArtAnchor> {
+    let local = layer_local_time(layer, time);
+    let track = sorted_by_time(&layer.keyframes, is_position_keyframe);
+    let (a, b, progress) = track_window(&track, local)?;
+    fn on(k: &ProjectLayerKeyframe) -> Option<(String, [f64; 2], &promo_model::Placement)> {
+        k.placement
+            .as_ref()
+            .and_then(|p| Some((p.on.clone()?, p.at?, p)))
     }
-    aspect
+    let (host_id, at, placement) = match (on(a), on(b)) {
+        (Some((ha, pa, _)), Some((hb, _, placement))) if ha == hb => {
+            let x = blend(&track, a, b, progress, &|k| on(k).map_or(pa[0], |o| o.1[0]));
+            let y = blend(&track, a, b, progress, &|k| on(k).map_or(pa[1], |o| o.1[1]));
+            (hb, [x, y], placement)
+        }
+        (_, Some(found)) if progress >= 1.0 || std::ptr::eq(a, b) => found,
+        (Some(found), _) => found,
+        (None, Some(found)) => found,
+        (None, None) => return None,
+    };
+    let host = layers
+        .iter()
+        .find(|l| l.id == host_id && l.id != layer.id)?;
+    if !matches!(
+        host.kind,
+        promo_model::ProjectLayerKind::Image | promo_model::ProjectLayerKind::Video
+    ) {
+        return None;
+    }
+    let source = shown_source_size(host, time, resources)?;
+    let window = crate::viewport::layer_viewport(host, time).unwrap_or([0.0, 0.0, 1.0, 1.0]);
+    let canvas = promo_model::Size::new(defaults.canvas_width, defaults.canvas_height);
+    let tr = layer_transform_along_paths(host, time, defaults, resources);
+    let rect = crate::layout::media_rect(
+        promo_model::Size::new(source.width() * window[2], source.height() * window[3]),
+        canvas,
+        tr.zoom,
+        tr.horizontal_shift,
+        tr.vertical_shift,
+    );
+    let point = (
+        rect.x() + (at[0] - window[0]) / window[2].max(f64::EPSILON) * rect.width(),
+        rect.y() + (at[1] - window[1]) / window[3].max(f64::EPSILON) * rect.height(),
+    );
+    use promo_model::Anchor;
+    let fraction = match placement.anchor.unwrap_or(Anchor::Center) {
+        Anchor::TopLeft => (0.0, 0.0),
+        Anchor::Top => (0.5, 0.0),
+        Anchor::TopRight => (1.0, 0.0),
+        Anchor::Left => (0.0, 0.5),
+        Anchor::Center | Anchor::Unknown(_) => (0.5, 0.5),
+        Anchor::Right => (1.0, 0.5),
+        Anchor::BottomLeft => (0.0, 1.0),
+        Anchor::Bottom => (0.5, 1.0),
+        Anchor::BottomRight => (1.0, 1.0),
+    };
+    Some(ArtAnchor {
+        point,
+        fraction,
+        offset: placement.offset.unwrap_or([0.0, 0.0]),
+    })
+}
+
+/// [`art_space_anchor`]'s answer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArtAnchor {
+    /// The host's art point on the canvas, in canvas pixels.
+    pub point: (f64, f64),
+    /// Which point of the layer's own box goes there: (0, 0) its top-left,
+    /// (0.5, 0.5) its centre.
+    pub fraction: (f64, f64),
+    /// Canvas pixels from there.
+    pub offset: [f64; 2],
+}
+
+impl ArtAnchor {
+    /// `rect` (x, y, width, height) moved so its anchor point sits on the
+    /// art point plus the offset.
+    pub fn place(&self, rect: [f64; 4]) -> [f64; 4] {
+        [
+            self.point.0 + self.offset[0] - self.fraction.0 * rect[2],
+            self.point.1 + self.offset[1] - self.fraction.1 * rect[3],
+            rect[2],
+            rect[3],
+        ]
+    }
 }
 
 /// The frame the layer WEARS at `time`: the named cut's, else the resource's

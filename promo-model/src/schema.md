@@ -209,6 +209,12 @@ A keyframe animates a layer over its LOCAL time:
   canvas. A "border" frame does not change the size a rule resolves
   against. Without a stored size the rule assumes a square source
   and promo_validate says so. Image and video layers.
+- On the art: `"on": "<scene layer id>", "at": [x, y]` (0–1 across the
+  scene's whole picture) keeps the box's anchor point on that point of
+  the scene as its viewport pans and zooms, through the ramp; `offset`
+  nudges in canvas pixels, the box keeps its size. Images, drawings and
+  particles (a field by its emitter). `at` ramps between keyframes on
+  the same scene. A sticker on a face stays on the face.
 - Layer placement: a media layer's rect has its TOP-LEFT at
   (horizontalShift, verticalShift) in canvas coordinates, and is scaled
   by (canvasHeight / sourceHeight) * zoom. So zoom = scale *

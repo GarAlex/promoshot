@@ -1677,9 +1677,29 @@ impl PreviewEngine {
             }
             _ => rect,
         };
+        // On another layer's art (issue #28): the box keeps its size and
+        // moves so its anchor sits on that point of the host's picture as
+        // the host draws it now.
+        let mut placed = [rect.x(), rect.y(), rect.width(), rect.height()];
+        if layer
+            .keyframes
+            .iter()
+            .any(|k| k.placement.as_ref().is_some_and(|p| p.on.is_some()))
+        {
+            let layers = promo_model::nesting::all_layers(&self.meta);
+            if let Some(anchor) = tl::art_space_anchor(
+                &layers,
+                layer,
+                time,
+                settings,
+                self.meta.resources.as_deref().unwrap_or(&[]),
+            ) {
+                placed = anchor.place(placed);
+            }
+        }
         let mut quad = SceneQuad {
             texture: Some(0), // patched below
-            rect: [rect.x(), rect.y(), rect.width(), rect.height()],
+            rect: placed,
             rotation_deg: tl::layer_rotation(layer, time),
             opacity: tl::layer_opacity(layer, time) as f32,
             color_709,
@@ -2404,7 +2424,7 @@ impl PreviewEngine {
         if shapes.is_empty() {
             return None;
         }
-        let (_, _, bw, bh) = promo_gpu::vector::content_bounds(&shapes);
+        let (bx, by, bw, bh) = promo_gpu::vector::content_bounds(&shapes);
         // Path-aware: a keyframe carrying a motionPath bends the route to
         // it, and resolving that needs the drawing resource.
         let tr = tl::layer_transform_along_paths(
@@ -2423,6 +2443,49 @@ impl PreviewEngine {
         if rect.width() <= 0.0 || rect.height() <= 0.0 {
             return None;
         }
+        // On another layer's art (issue #28): a drawing's anchor point, or a
+        // particle field's emitter, sits on that point of the host's picture
+        // as the host draws it now.
+        let rect = if layer
+            .keyframes
+            .iter()
+            .any(|k| k.placement.as_ref().is_some_and(|p| p.on.is_some()))
+        {
+            let layers = promo_model::nesting::all_layers(&self.meta);
+            match tl::art_space_anchor(
+                &layers,
+                layer,
+                time,
+                settings,
+                self.meta.resources.as_deref().unwrap_or(&[]),
+            ) {
+                Some(anchor) => {
+                    let r = [rect.x(), rect.y(), rect.width(), rect.height()];
+                    let placed = match resource.particles.as_ref() {
+                        Some(recipe) => {
+                            // Where the emitter is drawn now, in the box the
+                            // field's current bounds were fitted to.
+                            let [ax, ay] = recipe.anchor();
+                            let (ex, ey) = (ax * canvas.width(), ay * canvas.height());
+                            let drawn = (
+                                r[0] + (ex - bx) / bw.max(1e-9) * r[2],
+                                r[1] + (ey - by) / bh.max(1e-9) * r[3],
+                            );
+                            let goal = (
+                                anchor.point.0 + anchor.offset[0],
+                                anchor.point.1 + anchor.offset[1],
+                            );
+                            [r[0] + goal.0 - drawn.0, r[1] + goal.1 - drawn.1, r[2], r[3]]
+                        }
+                        None => anchor.place(r),
+                    };
+                    promo_model::geometry::Rect::new(placed[0], placed[1], placed[2], placed[3])
+                }
+                None => rect,
+            }
+        } else {
+            rect
+        };
         // Density follows the raster scale (export renders at output size),
         // capped so a deep zoom cannot ask for an absurd texture — the same
         // ceiling the host rasterizers used.
@@ -8955,6 +9018,7 @@ mod portable_tests {
                 mode: None,
                 anchor: None,
                 offset: None,
+                ..Default::default()
             });
         }
         let (mut engine, _state) = make_cpu_engine(meta, vec![]);

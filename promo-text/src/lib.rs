@@ -2167,6 +2167,7 @@ mod tests {
             mode: None,
             anchor: Some(promo_model::Anchor::BottomRight),
             offset: Some([-24.0, -12.0]),
+            ..Default::default()
         });
         let placed = measure("Anchored words", 1920.0, 1080.0, &style).expect("box");
 
