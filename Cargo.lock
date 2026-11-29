@@ -3263,7 +3263,7 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 
 [[package]]
 name = "promo-author"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "promo-editor",
  "promo-model",
@@ -3275,7 +3275,7 @@ dependencies = [
 
 [[package]]
 name = "promo-cli"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "image",
  "libm",
@@ -3298,7 +3298,7 @@ dependencies = [
 
 [[package]]
 name = "promo-editor"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "promo-model",
  "promo-timeline",
@@ -3309,7 +3309,7 @@ dependencies = [
 
 [[package]]
 name = "promo-engine"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "criterion",
  "gltf",
@@ -3325,7 +3325,7 @@ dependencies = [
 
 [[package]]
 name = "promo-gpu"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "core-foundation 0.10.1",
  "criterion",
@@ -3340,7 +3340,7 @@ dependencies = [
 
 [[package]]
 name = "promo-media"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "image",
  "libm",
@@ -3356,7 +3356,7 @@ dependencies = [
 
 [[package]]
 name = "promo-midi"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "libm",
  "midly",
@@ -3371,7 +3371,7 @@ dependencies = [
 
 [[package]]
 name = "promo-model"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "icu_segmenter",
  "jsonschema",
@@ -3385,7 +3385,7 @@ dependencies = [
 
 [[package]]
 name = "promo-music"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -3401,7 +3401,7 @@ dependencies = [
 
 [[package]]
 name = "promo-net"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "rustls",
  "rustls-pki-types",
@@ -3411,7 +3411,7 @@ dependencies = [
 
 [[package]]
 name = "promo-speech"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "keyring",
  "local-tts-core",
@@ -3425,7 +3425,7 @@ dependencies = [
 
 [[package]]
 name = "promo-svg"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "fontdb",
  "png",
@@ -3441,7 +3441,7 @@ dependencies = [
 
 [[package]]
 name = "promo-text"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "cosmic-text",
  "image",
@@ -3452,7 +3452,7 @@ dependencies = [
 
 [[package]]
 name = "promo-timeline"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "criterion",
  "promo-model",
@@ -3463,7 +3463,7 @@ dependencies = [
 
 [[package]]
 name = "promo-whisper"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "candle-core",
  "candle-nn",
@@ -3478,7 +3478,7 @@ dependencies = [
 
 [[package]]
 name = "promoshot-mcp"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "promo-author",
  "promo-editor",
