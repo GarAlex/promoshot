@@ -213,11 +213,91 @@ pub fn read_wav(bytes: &[u8]) -> Option<Pcm> {
     None
 }
 
-/// The file's PCM at its own rate and channels: a WAV directly, anything
-/// else through ffmpeg (f32le, no resampling — the tracker resamples).
+/// MP3 and FLAC decoded in Rust: the first audio track, every channel, at
+/// its own rate, the encoder's delay and padding trimmed (gapless) as
+/// ffmpeg trims them, so a word lands where it did. `None` for anything
+/// else — the caller falls back to ffmpeg.
+pub fn decode(bytes: Vec<u8>, extension: Option<&str>) -> Option<Pcm> {
+    use symphonia::core::audio::SampleBuffer;
+    use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+    use symphonia::core::errors::Error;
+    use symphonia::core::formats::FormatOptions;
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+    use symphonia::core::probe::Hint;
+
+    let stream = MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
+    let mut hint = Hint::new();
+    if let Some(extension) = extension {
+        hint.with_extension(extension);
+    }
+    let format_options = FormatOptions {
+        enable_gapless: true,
+        ..Default::default()
+    };
+    let probed = symphonia::default::get_probe()
+        .format(&hint, stream, &format_options, &MetadataOptions::default())
+        .ok()?;
+    let mut format = probed.format;
+    let track = format.tracks().iter().find(|t| {
+        t.codec_params.codec != CODEC_TYPE_NULL && t.codec_params.sample_rate.is_some()
+    })?;
+    let track_id = track.id;
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+        .ok()?;
+    let mut rate = track.codec_params.sample_rate? as f64;
+    let mut channels = track.codec_params.channels.map(|c| c.count()).unwrap_or(0);
+    let mut samples: Vec<f32> = Vec::new();
+    let mut buffer: Option<SampleBuffer<f32>> = None;
+    loop {
+        let packet = match format.next_packet() {
+            Ok(packet) => packet,
+            Err(Error::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(Error::ResetRequired) => break,
+            Err(_) => return None,
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+        let decoded = match decoder.decode(&packet) {
+            Ok(decoded) => decoded,
+            // A damaged frame is skipped, as a player skips it.
+            Err(Error::DecodeError(_)) => continue,
+            Err(_) => return None,
+        };
+        let spec = *decoded.spec();
+        rate = f64::from(spec.rate);
+        channels = spec.channels.count();
+        let frames = decoded.capacity() as u64;
+        let buffer = match &mut buffer {
+            Some(b) if b.capacity() >= decoded.capacity() * channels => b,
+            slot => slot.insert(SampleBuffer::new(frames, spec)),
+        };
+        buffer.copy_interleaved_ref(decoded);
+        samples.extend_from_slice(buffer.samples());
+    }
+    if channels == 0 || samples.is_empty() {
+        return None;
+    }
+    Some(Pcm {
+        samples,
+        channels,
+        rate,
+    })
+}
+
+/// The file's PCM at its own rate and channels: a WAV directly, MP3 and
+/// FLAC decoded here ([`decode`]), anything else (AAC, a video's sound)
+/// through ffmpeg — f32le, no resampling; the tracker
+/// resamples.
 pub fn read_pcm(path: &Path) -> Result<Pcm, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if let Some(pcm) = read_wav(&bytes) {
+        return Ok(pcm);
+    }
+    let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase());
+    if let Some(pcm) = decode(bytes, extension.as_deref()) {
         return Ok(pcm);
     }
     let probe = std::process::Command::new("ffprobe")

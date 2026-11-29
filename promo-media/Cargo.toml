@@ -25,6 +25,13 @@ moxcms = "0.8"
 libm = "0.2"
 sha2 = "0.10"
 serde_json.workspace = true
+# Compressed audio decoded in Rust (dsp::read_pcm): MP3 and FLAC, with
+# no ffmpeg — so a song's words, beats and loudness are read the same way
+# headless and in the apps (issue #36). MPL-2.0. Only the formats measured
+# sample for sample against ffmpeg (tests/native_decode.rs): symphonia
+# 0.5 keeps AAC's 1,024 priming frames (words 21 ms late), and Vorbis was
+# not measured — both stay with ffmpeg.
+symphonia = { version = "0.5", default-features = false, features = ["mp3", "flac"] }
 
 [dev-dependencies]
 # AC3: local takes against the aligner, where voices are installed.
