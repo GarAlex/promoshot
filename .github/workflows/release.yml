@@ -136,7 +136,7 @@ jobs:
           docker run --rm --entrypoint promo promoshot-mcp:smoke \
             validate /usr/local/share/promoshot/examples/ProductCard.promo
           docker run --rm --entrypoint sh promoshot-mcp:smoke -c \
-            'test -w /projects -a -w /voices -a -w /music -a -w /sounds && promoshot-mcp --version && promo still /usr/local/share/promoshot/examples/ProductCard.promo --out /tmp/smoke.png --time 1 --size 480x300 && test $(wc -c < /tmp/smoke.png) -gt 6000'
+            'test -w /projects -a -w /voices -a -w /music -a -w /sounds -a -w /whisper && promoshot-mcp --version && promo still /usr/local/share/promoshot/examples/ProductCard.promo --out /tmp/smoke.png --time 1 --size 480x300 && test $(wc -c < /tmp/smoke.png) -gt 6000'
       - name: Push
         run: |
           for tag in "${GITHUB_REF_NAME}" latest; do

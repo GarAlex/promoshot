@@ -2,6 +2,13 @@
 
 Releases follow `0.MINOR.PATCH` until 1.0: MINOR moves for a new format rung (`minReaderVersion`), a new tool, or user/agent-visible behaviour changes; PATCH is for fixes and packaging updates.
 
+## 0.7.0 — unreleased
+
+- A local transcriber (#36): OpenAI's Whisper in native Rust (candle, Metal on macOS), installed once with `promo transcriber install` (small.en, 969 MB; `small` for other languages, `base.en`). A take the aligner lands under 0.6 — a sung lyric, a voice it cannot follow — is heard by it and mapped onto the script as `transcribed:local`, stored, so captions and karaoke are made where they used to be dropped. `promo words --transcribe local [--sung] [--model]`, and `transcribe: "local"` on `promo_words`. A take with only a `transcript` (a song, an imported recording) is heard as singing: 24 s windows every 12 s, no prompt. On a Lyria song it times the lyric as the reporter's faster-whisper run did (121 of 135 words within 0.1 s), and on Kokoro takes it starts words a median 0.045 s from the voice's own timing.
+- `promo_transcribe` works headless with no whisper-cli: the local model's words grouped into cues.
+- MP3 and FLAC are decoded in Rust (symphonia), sample for sample as ffmpeg decodes them: words, beats and loudness of a song need no ffmpeg. AAC and the rest still go through ffmpeg.
+- The Docker image has a `/whisper` volume (`PROMOSHOT_WHISPER_MODELS`).
+
 ## 0.6.0 — 2026-11-28
 
 - `gemini` narration on the Google key (the Gemini API, as Lyria): a fixed roster of 30 voices, no Cloud TTS setup (#33).

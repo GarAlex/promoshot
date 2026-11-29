@@ -155,8 +155,13 @@ its defaults are the source of the first, the person of the second.
      the provider's or the local voice's own timing when the take was
      bought, else the take aligned to its script offline (no model, no
      key). `file` + `script` for a bare recording; `timeline` adds the
-     times on the output timeline. `transcribe` (openai|elevenlabs) spends
-     the person's key — only when asked, `check` first. A recording voiced
+     times on the output timeline. A take the aligner is unsure of (under
+     0.6: a song under its mix, a voice it cannot follow) is heard by the
+     local transcriber when one is installed — `promo transcriber
+     install`, once — and stored as `transcribed:local`;
+     `transcribe: "local"` asks it outright (`sung` for singing).
+     `transcribe` openai|elevenlabs spends the person's key — only when
+     asked, `check` first. A recording voiced
      elsewhere with word timings (edge-tts WordBoundary events, or
      [{text,start,end}]) hands them over with `import` (a file) — exact
      karaoke, no alignment. Times can then
@@ -166,8 +171,9 @@ its defaults are the source of the first, the person of the second.
      narrated recipe; promo_schema_full topics `speech` and `speech cuts`.
      validate lists "Speech times" with the word each value landed on.
    - `promo_transcribe` — a transcript with timings, the draft captions
-     are cut from (headless it needs whisper-cli + WHISPER_MODEL; the
-     app uses Apple's recognizer; without either, captions are typed).
+     are cut from (headless: the local Whisper, `promo transcriber
+     install`, or whisper-cli + WHISPER_MODEL; the app uses Apple's
+     recognizer; without either, captions are typed).
    The repo's `examples/media/talktrack.mp4` is a practice clip whose
    silences and cuts are both real.
 3. **Author** — `promo_slideshow` is the wizard — the apps' own, one

@@ -23,6 +23,9 @@ promo-midi = { path = "../promo-midi" }
 promo-speech = { path = "../promo-speech", features = ["local"] }
 # `music install` and the native lego model behind promo_midi's generate.
 promo-music = { path = "../promo-music" }
+# promo_transcribe with no whisper-cli configured: the local Whisper
+# `promo transcriber install` put in place.
+promo-whisper = { path = "../promo-whisper" }
 serde_json.workspace = true
 uuid = { version = "1", features = ["v4"] }
 

@@ -496,8 +496,9 @@ pub fn tools(host: Host) -> Vec<Value> {
                 record in Resources/.words/ (provider or local-voice timing), else the \
                 take aligned offline and stored. `file` + `script`, or `project` + \
                 `resource` (default: the only take). `refresh` aligns again; \
-                `timeline` adds output times; `transcribe` (openai|elevenlabs) spends \
-                the person's key, only when asked — `check` says the cost. `import`: a voice's \
+                `timeline` adds output times. Under 0.6 the local transcriber, if installed, \
+                hears it; `transcribe` local asks it (free; `sung`), openai|elevenlabs spend \
+                the person's key — `check` says the cost. `import`: a voice's \
                 own timings file (edge-tts WordBoundary, [{text,start,end}]).",
             "inputSchema": { "type": "object",
                 "properties": {
@@ -508,6 +509,8 @@ pub fn tools(host: Host) -> Vec<Value> {
                     "refresh": { "type": "boolean" },
                     "timeline": { "type": "boolean" },
                     "transcribe": { "type": "string" },
+                    "sung": { "type": "boolean" },
+                    "model": { "type": "string" },
                     "check": { "type": "boolean" },
                     "import": { "type": "string" },
                     "provider": { "type": "string" }
@@ -549,8 +552,8 @@ pub fn tools(host: Host) -> Vec<Value> {
                  start, end, text."
             } else {
                 "Ears for WORDS: a transcript with timings, the draft captions are cut from. \
-                 Headless this needs whisper.cpp's whisper-cli on PATH and WHISPER_MODEL set; \
-                 without them an agent cannot transcribe and the refusal says so."
+                 Headless: the local Whisper (`promo transcriber install`), or whisper-cli \
+                 with WHISPER_MODEL; without either the refusal says so."
             },
             "inputSchema": { "type": "object",
                 "properties": { "file": { "type": "string" } },

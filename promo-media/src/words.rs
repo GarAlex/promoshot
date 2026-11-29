@@ -184,7 +184,52 @@ pub fn timing_for(
     options: &AlignOptions,
     refresh: bool,
 ) -> Result<Timed, String> {
+    timing_with(project, take, options, refresh, None)
+}
+
+/// A second opinion on a take the aligner is unsure of (issue #36): a
+/// transcriber's record of it — authoritative once stored — or why there
+/// is none. The headless CLI passes the local Whisper when one is
+/// installed; the apps' build of this crate never links one.
+pub type Listen<'a> = &'a dyn Fn(&promo_model::word_cache::Take) -> Result<TakeTiming, String>;
+
+/// [`timing_for`], with `listen` asked whenever the record it would answer
+/// is an alignment under `TRUSTED_FROM` (a song, a voice the aligner
+/// cannot follow): its record replaces the alignment when it is surer,
+/// and is stored — so it is asked once per take.
+pub fn timing_with(
+    project: &std::path::Path,
+    take: &promo_model::word_cache::Take,
+    options: &AlignOptions,
+    refresh: bool,
+    listen: Option<Listen>,
+) -> Result<Timed, String> {
+    use promo_model::speech::{TimingSource, TRUSTED_FROM};
     use promo_model::word_cache;
+    // An unsure alignment, heard again when a listener is here. One that
+    // heard no better is marked `listened` and stored, so it is not asked
+    // again on every open.
+    // Some(Ok(heard)) to keep; Some(Err(marked)) when it heard no better.
+    let second_opinion = |timing: &TakeTiming| -> Option<Result<TakeTiming, TakeTiming>> {
+        let listen = listen?;
+        if timing.source != TimingSource::Aligned
+            || timing.confidence >= TRUSTED_FROM
+            || timing.extra.contains_key("listened")
+        {
+            return None;
+        }
+        match listen(take) {
+            Ok(heard) if heard.confidence > timing.confidence => Some(Ok(heard)),
+            Ok(heard) => {
+                let mut marked = timing.clone();
+                marked
+                    .extra
+                    .insert("listened".into(), serde_json::json!(heard.confidence));
+                Some(Err(marked))
+            }
+            Err(_) => None,
+        }
+    };
     let found = word_cache::lookup(project, &take.file, &take.script);
     // Every record carries its words' prominence (§7.3), read from the
     // audio once — whoever timed the take — and kept with the record.
@@ -198,17 +243,48 @@ pub fn timing_for(
         }
         timing
     };
+    // A transcription of this audio, stored in place of the alignment.
+    let keep = |mut heard: TakeTiming| -> Result<Timed, String> {
+        if let Ok(source) = promo_model::media_cache::source_of(&take.file) {
+            heard.audio = source;
+        }
+        let timing = word_cache::store(project, &take.file, heard.clone()).unwrap_or(heard);
+        Ok(Timed {
+            timing: with_prominence(timing),
+            from_cache: false,
+            stale: false,
+            realigned: false,
+            transcribed: true,
+        })
+    };
     if let Some(found) = &found {
         if word_cache::usable(found, refresh, &take.id)? {
+            let mut timing = found.timing.clone();
+            if !found.stale {
+                match second_opinion(&timing) {
+                    Some(Ok(heard)) => return keep(heard),
+                    Some(Err(marked)) => {
+                        timing = word_cache::store(project, &take.file, marked.clone())
+                            .unwrap_or(marked);
+                    }
+                    None => {}
+                }
+            }
             return Ok(Timed {
-                timing: with_prominence(found.timing.clone()),
+                timing: with_prominence(timing),
                 from_cache: true,
                 stale: found.stale,
                 realigned: false,
+                transcribed: false,
             });
         }
     }
-    let fresh = align_file(&take.file, &take.script, options)?;
+    let mut fresh = align_file(&take.file, &take.script, options)?;
+    match second_opinion(&fresh) {
+        Some(Ok(heard)) => return keep(heard),
+        Some(Err(marked)) => fresh = marked,
+        None => {}
+    }
     let realigned = found.is_some();
     let timing = word_cache::store(project, &take.file, fresh.clone()).unwrap_or(fresh);
     let timing = with_prominence(timing);
@@ -217,6 +293,7 @@ pub fn timing_for(
         from_cache: false,
         stale: false,
         realigned,
+        transcribed: false,
     })
 }
 
@@ -313,6 +390,8 @@ pub struct Timed {
     pub stale: bool,
     /// An older aligner's (or estimate's) record was aligned again.
     pub realigned: bool,
+    /// The aligner was unsure and the listener's transcription stands.
+    pub transcribed: bool,
 }
 
 /// Per-frame features.

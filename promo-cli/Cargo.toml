@@ -37,6 +37,9 @@ promo-svg = { path = "../promo-svg" }
 # `promo music` and the native model behind `midi generate` (candle; Metal
 # on macOS). Off for promo-ffi, which links this crate as a library.
 promo-music = { path = "../promo-music", optional = true }
+# The local transcriber behind `promo words --transcribe local` and the
+# second opinion on takes the aligner is unsure of (Whisper on candle).
+promo-whisper = { path = "../promo-whisper", optional = true }
 serde_json.workspace = true
 # The resumable `promo video`'s job digest (resume.rs).
 sha2 = "0.10"
@@ -45,10 +48,13 @@ sha2 = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 
 [features]
-default = ["music"]
+default = ["music", "transcriber"]
 music = ["dep:promo-music"]
+transcriber = ["dep:promo-whisper"]
 
 [dev-dependencies]
+# The local transcriber's test hears takes an installed voice synthesized.
+promo-speech = { path = "../promo-speech", default-features = false, features = ["local"] }
 # Test pictures carry a real Display P3 profile.
 moxcms = "0.8"
 # The editor document is one of the loaders the beat tests hold together.

@@ -53,6 +53,7 @@ USAGE:
     promoshot-mcp voices [list | install <pkg> | remove <pkg>]
     promoshot-mcp sounds [list | install generaluser]
     promoshot-mcp music  [list | install ace-step-base | remove ace-step-base]
+    promoshot-mcp transcriber [list | install [small.en | small | base.en] | remove <model>]
     promoshot-mcp key    [set <provider> | status | remove <provider>]
     promoshot-mcp --version | --help
 
@@ -91,6 +92,18 @@ fn main() {
     }
     if argv.first().map(String::as_str) == Some("sounds") {
         match midi::sounds_command(&argv[1..]) {
+            Ok(answer) => {
+                println!("{answer}");
+                return;
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                std::process::exit(2);
+            }
+        }
+    }
+    if argv.first().map(String::as_str) == Some("transcriber") {
+        match promo_whisper::store::command("promoshot-mcp", &argv[1..]) {
             Ok(answer) => {
                 println!("{answer}");
                 return;
@@ -500,9 +513,12 @@ where
             run(config, &argv)
         }
         "promo_words" => {
-            // A transcription spends the person's key: it runs here, where
-            // the keyring is, never in the CLI it would hand a key to.
-            if args.get("transcribe").is_some() {
+            // The local transcriber spends nothing: the CLI runs it.
+            let local = args.get("transcribe").and_then(Value::as_str) == Some("local");
+            // A provider's transcription spends the person's key: it runs
+            // here, where the keyring is, never in the CLI it would hand a
+            // key to.
+            if args.get("transcribe").is_some() && !local {
                 if args.get("project").is_none() {
                     return Err("`transcribe` takes a `project`'s take".into());
                 }
@@ -536,7 +552,18 @@ where
             if args.get("timeline").and_then(Value::as_bool) == Some(true) {
                 argv.push("--timeline".into());
             }
-            if args.get("check").and_then(Value::as_bool) == Some(true) {
+            if local {
+                argv.extend(["--transcribe".into(), "local".into()]);
+                if args.get("sung").and_then(Value::as_bool) == Some(true) {
+                    argv.push("--sung".into());
+                }
+                if let Some(model) = args.get("model").and_then(Value::as_str) {
+                    argv.extend(["--model".into(), model.to_string()]);
+                }
+                if args.get("check").and_then(Value::as_bool) == Some(true) {
+                    argv.push("--check".into());
+                }
+            } else if args.get("check").and_then(Value::as_bool) == Some(true) {
                 return Err("`check` goes with `transcribe`".into());
             }
             // Word timings the voice handed over (issue #16): a file under
@@ -1299,8 +1326,9 @@ mod tests {
             // 55,500 since promo_speak's `language`, 0.15 KB;
             // 56,000 since forkComposition and inComposition's `language`, 0.45 KB;
             // 56,300 since promo_speak's `lyria` songs, 0.25 KB;
-            // 56,850 since promo_loudness (issue #38), 0.5 KB with its annotations.
-            bytes < 56_850,
+            // 56,850 since promo_loudness (issue #38), 0.5 KB with its annotations;
+            // 57,000 since the local transcriber on promo_words (issue #36), 0.06 KB.
+            bytes < 57_000,
             "tools/list is {bytes} bytes; it was 118,533 before the type graph came out, \
              and every request pays for it"
         );
@@ -2041,6 +2069,7 @@ mod tests {
             "voices",
             "sounds",
             "music",
+            "transcriber",
             "key",
         ] {
             assert!(USAGE.contains(needle), "USAGE omits `{needle}`");

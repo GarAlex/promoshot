@@ -485,13 +485,9 @@ pub fn distill_scenes(log: &str, duration: f64, threshold: f64) -> Value {
 /// pipeline already requires: 16 kHz mono wav, which is what whisper wants.
 pub fn transcribe(args: &Value) -> Result<String, String> {
     let path = required_file(args)?;
-    let model = std::env::var("WHISPER_MODEL").map_err(|_| {
-        "no transcriber configured: install whisper.cpp's `whisper-cli` on PATH and \
-         set WHISPER_MODEL to a ggml model file. Without one an agent cannot \
-         transcribe headless — the PromoShot app transcribes with Apple's speech \
-         recognizer, or drop caption text in by hand."
-            .to_string()
-    })?;
+    let Ok(model) = std::env::var("WHISPER_MODEL") else {
+        return transcribe_locally(&path);
+    };
     let scratch = std::env::temp_dir().join(format!("promo-transcribe-{}", std::process::id()));
     std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
     let wav = scratch.join("audio.wav");
@@ -530,6 +526,87 @@ pub fn transcribe(args: &Value) -> Result<String, String> {
     .map_err(|e| e.to_string())?;
     let _ = std::fs::remove_dir_all(&scratch);
     serde_json::to_string_pretty(&distill_transcript(&raw)).map_err(|e| e.to_string())
+}
+
+/// The local Whisper (`promo transcriber install`): the file's sound as
+/// 16 kHz mono through ffmpeg (a video's too), heard with no prompt, the
+/// words grouped into cues.
+fn transcribe_locally(path: &Path) -> Result<String, String> {
+    let dir = promo_whisper::store::models_dir();
+    let Some(id) = ["small.en", "small", "base.en"]
+        .into_iter()
+        .find(|id| promo_whisper::store::installed(&dir, id))
+    else {
+        return Err(
+            "no transcriber installed: `promo transcriber install` (969 MB, once) puts \
+             OpenAI's Whisper in place, offline and free — or whisper.cpp's `whisper-cli` \
+             on PATH with WHISPER_MODEL set to a ggml model. Without one an agent cannot \
+             transcribe headless; the PromoShot app transcribes with Apple's speech \
+             recognizer, or drop caption text in by hand."
+                .into(),
+        );
+    };
+    let out = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-nostdin", "-i"])
+        .arg(path)
+        .args(["-vn", "-ar", "16000", "-ac", "1", "-f", "f32le", "-"])
+        .output()
+        .map_err(|e| format!("ffmpeg: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "ffmpeg could not extract audio from {}",
+            path.display()
+        ));
+    }
+    let samples: Vec<f32> = out
+        .stdout
+        .chunks_exact(4)
+        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        .collect();
+    let transcriber = promo_whisper::Transcriber::installed(id)?;
+    let heard = transcriber.transcribe(&samples, &promo_whisper::Options::default())?;
+    let ms = |t: f64| (t * 1000.0).round() / 1000.0;
+    let words: Vec<(String, f64, f64)> = heard
+        .into_iter()
+        .map(|w| (w.text, ms(w.start), ms(w.end)))
+        .collect();
+    serde_json::to_string_pretty(&json!({
+        "transcriber": format!("whisper {id} (local)"),
+        "language": if id.ends_with(".en") { json!("en") } else { Value::Null },
+        "cues": cues(&words),
+        "words": words
+            .iter()
+            .map(|(t, s, e)| json!({ "text": t, "start": s, "end": e }))
+            .collect::<Vec<_>>(),
+    }))
+    .map_err(|e| e.to_string())
+}
+
+/// Pure: heard words grouped into caption cues — a cue ends at a
+/// sentence's end, at a pause of 0.7 s or more, or past 6 s.
+pub fn cues(words: &[(String, f64, f64)]) -> Vec<Value> {
+    let mut out = Vec::new();
+    let mut current: Vec<&(String, f64, f64)> = Vec::new();
+    let flush = |current: &mut Vec<&(String, f64, f64)>, out: &mut Vec<Value>| {
+        if let (Some(first), Some(last)) = (current.first(), current.last()) {
+            let text: Vec<&str> = current.iter().map(|w| w.0.as_str()).collect();
+            out.push(json!({ "start": first.1, "end": last.2, "text": text.join(" ") }));
+        }
+        current.clear();
+    };
+    for w in words {
+        if let (Some(first), Some(last)) = (current.first(), current.last()) {
+            if w.1 - last.2 >= 0.7 || w.2 - first.1 > 6.0 {
+                flush(&mut current, &mut out);
+            }
+        }
+        current.push(w);
+        if w.0.ends_with(['.', '!', '?']) {
+            flush(&mut current, &mut out);
+        }
+    }
+    flush(&mut current, &mut out);
+    out
 }
 
 /// Pure: whisper.cpp's JSON (`transcription[]` with millisecond offsets)
@@ -871,12 +948,35 @@ mod tests {
             std::fs::write(&scratch, b"not audio").unwrap();
             let err =
                 transcribe(&serde_json::json!({ "file": scratch.to_string_lossy() })).unwrap_err();
-            assert!(
-                err.contains("WHISPER_MODEL") && err.contains("whisper-cli"),
-                "{err}"
-            );
+            let dir = promo_whisper::store::models_dir();
+            if promo_whisper::store::installed_models(&dir).is_empty() {
+                // Nothing to hear with: the refusal names both ways to get one.
+                assert!(
+                    err.contains("promo transcriber install")
+                        && err.contains("WHISPER_MODEL")
+                        && err.contains("whisper-cli"),
+                    "{err}"
+                );
+            } else {
+                // A local model is there: what fails is the file.
+                assert!(err.contains("audio") || err.contains("ffmpeg"), "{err}");
+            }
             let _ = std::fs::remove_file(&scratch);
         }
+        // Heard words become cues at sentence ends, pauses and 6 s.
+        let w = |t: &str, s: f64, e: f64| (t.to_string(), s, e);
+        let words = [
+            w("Hello", 0.0, 0.4),
+            w("there.", 0.4, 0.8),
+            w("This", 0.9, 1.1),
+            w("pauses", 1.1, 1.5),
+            w("here", 2.5, 2.8),
+            w("and", 2.8, 3.0),
+        ];
+        let list = super::cues(&words);
+        let texts: Vec<&str> = list.iter().map(|c| c["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, vec!["Hello there.", "This pauses", "here and"]);
+        assert_eq!(list[2]["start"], 2.5);
     }
 
     #[test]

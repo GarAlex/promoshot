@@ -54,6 +54,7 @@ Consumer apps: [promoshot.app](https://promoshot.app) · [App Store](https://app
 | `promo-speech` | Narration providers (OpenAI, ElevenLabs, Google, Gemini dialogues, keyless `local`), OS keyring, receipts, word timing and stress spellings |
 | `promo-midi` | MIDI sequencing, General MIDI SoundFont rendering, and generated-layer contracts |
 | `promo-music` | Native on-device music-layer generation (ACE-Step 1.5 lego via candle) and model store |
+| `promo-whisper` | The local transcriber: OpenAI Whisper via candle, word times from its cross-attention, its model store |
 | `promo-svg` | Vector SVG import, text-to-outlines, node animation, and lossless drawing conversion |
 | `promo-cli` | `promo` — render a project from the command line |
 | `promoshot-mcp` | MCP server over stdio, for agents |
@@ -74,11 +75,11 @@ Linux machine, `mesa-vulkan-drivers` (lavapipe) is enough of a GPU.
 
 | Piece | Needed by | Without it |
 |---|---|---|
-| `ffmpeg` 6+ | video, gif, frames and stills of clips, the soundtrack, audio effects, words/beats/loudness on compressed audio | those commands stop and say so |
+| `ffmpeg` 6+ | video, gif, frames and stills of clips, the soundtrack, audio effects, words/beats/loudness on AAC and other audio (WAV, MP3 and FLAC are read without it) | those commands stop and say so |
 | `ffprobe` (ships with ffmpeg) | measuring media: `resource add`, and every open fills a resource's missing duration or size | a resource written without its numbers is a break |
 | A GPU, or lavapipe | still, frames, video, gif, turntable | the Linux tarball's own `lavapipe/` is used |
 | The GeneralUser GS bank | MIDI resources in a render | `promo sounds install generaluser` |
-| `whisper-cli` + `WHISPER_MODEL` | `promo_transcribe` headless | captions are typed or come from a script |
+| A transcriber model | song lyrics and takes the aligner is unsure of, timed offline; `promo_transcribe` headless | `promo transcriber install` (Whisper small.en, 969 MB); unsure takes place no captions |
 
 promo calls ffmpeg itself: an author never runs it. A resource needs only
 its `filename` — duration, pixels and a clip's size are measured on open,
@@ -381,6 +382,16 @@ Gemini API (no Cloud TTS setup).
 two-person conversation is one request that sounds like one, cut back into
 one take per line at the pauses. `promo schema --full` → Dialogue.
 
+**Songs and unsure takes.** Word timing is a take's provider timing, a
+local voice's own, or the offline aligner's. Where the aligner lands under
+0.6 — a sung lyric under a mix, a voice it cannot follow — promo hears the
+take with OpenAI's Whisper, native and offline (`promo transcriber
+install`, once), and maps what it hears onto the script:
+`transcribed:local`, stored, never asked again. A take with only a
+`transcript` (a song, an imported recording) is heard as singing may be:
+overlapping windows and no prompt. `promo words <project> --resource <id>
+--transcribe local [--sung]` asks outright.
+
 Where there is no keyring — the Docker image, a CI runner — the key is
 read from a **secrets file**, the way Docker, Kubernetes and CI systems
 hand secrets over: `/run/secrets/OPENAI_API_KEY` (likewise
@@ -478,9 +489,10 @@ docker run --rm -v promoshot-voices:/voices --entrypoint promoshot-mcp \
 ```
 
 and add `"-v", "promoshot-voices:/voices"` to the `args` above. The image
-likewise creates writable `/music` (`PROMOSHOT_MUSIC_MODELS`) and `/sounds`
-(`PROMOSHOT_SOUNDS`) mountpoints for optional music-model weights and MIDI
-sound banks.
+likewise creates writable `/music` (`PROMOSHOT_MUSIC_MODELS`), `/whisper`
+(`PROMOSHOT_WHISPER_MODELS`) and `/sounds` (`PROMOSHOT_SOUNDS`) mountpoints
+for optional music-model weights, the transcriber model and MIDI sound
+banks.
 
 Projects live under the mount; `promo_workspace` answers `/projects`. All
 the [examples](examples/) are baked in, so the image proves itself with no

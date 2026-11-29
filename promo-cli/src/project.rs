@@ -334,7 +334,12 @@ impl Project {
                     let options = promo_media::words::AlignOptions {
                         language: Self::take_language(meta, &take.id),
                     };
-                    if let Err(why) = promo_media::words::timing_for(dir, &take, &options, false) {
+                    // An unsure take is heard by the local transcriber, when
+                    // one is installed (issue #36).
+                    let listen = crate::listen::listener(meta);
+                    if let Err(why) =
+                        promo_media::words::timing_with(dir, &take, &options, false, Some(&listen))
+                    {
                         missing.push((take.id.clone(), why));
                     }
                 }

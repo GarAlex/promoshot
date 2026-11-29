@@ -52,13 +52,18 @@ USAGE:
         song (its bpmHint) for every later measure; --clear-hint drops it
     promo words   <audio-file | project-dir> [--resource <id>]
                   [--script <text> | --script-file <f>] [--json] [--timeline]
-                  [--refresh] [--no-analyse] [--transcribe openai|elevenlabs [--check]]
+                  [--refresh] [--no-analyse] [--check]
+                  [--transcribe local [--sung] [--model <id>] | --transcribe openai|elevenlabs]
                   [--import <timings.json> [--provider <name>]] [--prune]
         when each word of a take is said, and its sentences: the record in
         the project's Resources/.words/ (provider or local-voice timing),
         else the take aligned to its script, offline, and stored. On an
-        audio file, the script is given with --script. --transcribe spends
-        the person's key and is never automatic (--check says the cost).
+        audio file, the script is given with --script. An alignment under
+        0.6 is heard again by the local transcriber when one is installed
+        (promo transcriber install). --transcribe local asks it outright,
+        offline and free (--sung for singing: no prompt, overlapping
+        windows); openai or elevenlabs spend the person's key and are never
+        automatic (--check says the cost).
         --import stores word timings the voice handed over (edge-tts
         WordBoundary events, or [{\"text\",\"start\",\"end\"}] in seconds) as the
         take's provider timing (--provider names it; edge-tts is guessed)
@@ -100,6 +105,11 @@ USAGE:
     promo sounds [list | install generaluser]
         the sound banks MIDI renders with (PROMOSHOT_SOUNDS, else the
         per-user folder); install fetches GeneralUser GS and its licence
+    promo transcriber [list | install [small.en | small | base.en] | remove <model>]
+        the local transcriber (OpenAI Whisper, native; small.en 969 MB by
+        default; PROMOSHOT_WHISPER_MODELS, else beside the music models):
+        what `words --transcribe local` uses, and what hears a take the
+        aligner is unsure of (under 0.6) — a song, a voice it cannot follow
     promo music [list | install ace-step-base | remove ace-step-base]
         the music model `midi generate` runs (ACE-Step 1.5 base, native, about
         6.3 GB; PROMOSHOT_MUSIC_MODELS, else the per-user folder); install
@@ -182,9 +192,13 @@ OPTIONS (`promo <command> --help` lists the ones a command takes):
                    words: what an audio file says, to align it to
     --timeline     words: also the times on the output timeline, through the
                    first layer that plays the take
-    --transcribe openai|elevenlabs
-                   words: ask a provider to time the take, on the person's
-                   key — never automatic
+    --transcribe local|openai|elevenlabs
+                   words: local — the installed Whisper hears the take,
+                   offline; openai or elevenlabs — a provider times it, on
+                   the person's key, never automatic
+    --sung         words, with --transcribe local: hear it as singing (a
+                   take with only a transcript already is)
+    --model <id>   words, with --transcribe local: small.en, small, base.en
     --check        words, with --transcribe: say what it would cost, spend
                    nothing; midi render: render nothing, say whether each
                    take is current
@@ -346,6 +360,10 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     }
     if command == "music" {
         println!("{}", music(rest)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    if command == "transcriber" {
+        println!("{}", transcriber(rest)?);
         return Ok(ExitCode::SUCCESS);
     }
     // `resource add` takes a project AND a file.
@@ -1256,6 +1274,17 @@ fn music(_: &[String]) -> Result<String, String> {
     Err("this build of promo has no music model support".into())
 }
 
+/// `promo transcriber [list | install [<id>] | remove <id>]`.
+#[cfg(feature = "transcriber")]
+fn transcriber(args: &[String]) -> Result<String, String> {
+    promo_whisper::store::command("promo", args)
+}
+
+#[cfg(not(feature = "transcriber"))]
+fn transcriber(_: &[String]) -> Result<String, String> {
+    Err("this build of promo has no local transcriber".into())
+}
+
 /// `promo sounds [list | install <bank>]`.
 fn sounds(args: &[String]) -> Result<String, String> {
     let dir = promo_midi::sounds::sounds_dir();
@@ -1613,7 +1642,7 @@ fn doctor(json: bool) -> (String, bool) {
             .filter(|m| Path::new(m).is_file()),
     ) {
         (Some(_), Some(model)) => Some(format!("whisper-cli, model {model}")),
-        _ => None,
+        _ => promo_cli::listen::model_for(None).map(|id| format!("local Whisper {id}")),
     };
     let checks = [
         Check {
@@ -1649,8 +1678,8 @@ fn doctor(json: bool) -> (String, bool) {
         Check {
             name: "transcriber",
             found: whisper,
-            needed_by: "promo_transcribe headless (captions from a recording with no script)",
-            fix: "whisper.cpp's whisper-cli on PATH and WHISPER_MODEL set to a ggml model",
+            needed_by: "song lyrics and unsure takes timed offline; promo_transcribe headless",
+            fix: "promo transcriber install (969 MB, once)",
             renders: false,
         },
     ];
@@ -1770,6 +1799,8 @@ fn words(args: &[String]) -> Result<String, String> {
     let mut resource: Option<String> = None;
     let mut script: Option<String> = None;
     let mut transcribe: Option<String> = None;
+    let mut sung_flag = false;
+    let mut model: Option<String> = None;
     let mut import: Option<PathBuf> = None;
     let mut provider: Option<String> = None;
     let (mut json, mut refresh, mut no_analyse, mut timeline, mut check, mut prune) =
@@ -1789,6 +1820,11 @@ fn words(args: &[String]) -> Result<String, String> {
             "--timeline" => timeline = true,
             "--check" => check = true,
             "--prune" => prune = true,
+            "--sung" => sung_flag = true,
+            "--model" => {
+                model = Some(value()?);
+                i += 1;
+            }
             "--resource" => {
                 resource = Some(value()?);
                 i += 1;
@@ -1812,8 +1848,12 @@ fn words(args: &[String]) -> Result<String, String> {
             }
             "--transcribe" => {
                 let provider = value()?;
-                if !promo_speech::transcribe::TRANSCRIBERS.contains(&provider.as_str()) {
-                    return Err(format!("--transcribe: `{provider}` — openai or elevenlabs"));
+                if provider != "local"
+                    && !promo_speech::transcribe::TRANSCRIBERS.contains(&provider.as_str())
+                {
+                    return Err(format!(
+                        "--transcribe: `{provider}` — local, openai or elevenlabs"
+                    ));
                 }
                 transcribe = Some(provider);
                 i += 1;
@@ -1830,6 +1870,9 @@ fn words(args: &[String]) -> Result<String, String> {
     let words_err = |e: String| format!("words: {e}");
     if check && transcribe.is_none() {
         return Err("words: --check goes with --transcribe (it says what one would cost)".into());
+    }
+    if (sung_flag || model.is_some()) && transcribe.as_deref().is_some_and(|t| t != "local") {
+        return Err("words: --sung and --model are the local transcriber's".into());
     }
     if provider.is_some() && import.is_none() {
         return Err("words: --provider names who timed an --import".into());
@@ -1857,36 +1900,65 @@ fn words(args: &[String]) -> Result<String, String> {
     };
     // A transcription: the cost first (and only that, with --check), then
     // the person's key, the request, the record mapped onto the script.
-    let transcribed =
-        |file: &Path, said: &str, seconds: f64| -> Result<Result<TakeTiming, String>, String> {
-            let provider = transcribe.as_deref().expect("asked");
-            let (usd, how) =
-                promo_speech::transcribe::cost(provider, seconds).map_err(words_err)?;
-            let keys = promo_speech::SystemKeys;
-            let key = promo_speech::KeyStore::key(&keys, provider);
+    let transcribed = |file: &Path,
+                       said: &str,
+                       seconds: f64,
+                       sung: bool,
+                       language: Option<String>|
+     -> Result<Result<TakeTiming, String>, String> {
+        let provider = transcribe.as_deref().expect("asked");
+        if provider == "local" {
+            let ask = promo_cli::listen::Ask {
+                sung: sung || sung_flag,
+                language,
+                model: model.clone(),
+            };
+            let chosen = match &ask.model {
+                Some(m) => Some(m.clone()),
+                None => promo_cli::listen::model_for(ask.language.as_deref()).map(String::from),
+            };
             if check {
-                return Ok(Err(format!(
-                    "transcribing {} ({seconds:.1} s) with {provider} would cost about ${usd:.4} \
-                 ({how}); key: {} — nothing was spent",
-                    file.display(),
-                    if key.is_some() { "found" } else { "none" }
-                )));
+                return Ok(Err(match chosen {
+                    Some(id) => format!(
+                        "transcribing {} ({seconds:.1} s) locally with Whisper {id}{} — free \
+                             and offline; nothing was spent",
+                        file.display(),
+                        if ask.sung { ", heard as singing" } else { "" }
+                    ),
+                    None => format!(
+                        "no local transcriber is installed: {}",
+                        promo_cli::listen::install_hint(ask.language.as_deref())
+                    ),
+                }));
             }
-            let (key, _) = key.ok_or_else(|| promo_speech::keys::missing_key_message(provider))?;
-            let audio = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
-            let name = file
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            let spoken =
-                promo_speech::transcribe::transcribe_with_key(provider, &audio, &name, said, &key)?;
-            let mut timing = promo_speech::timing::record(said, &spoken, seconds);
-            timing.extra.insert(
-                "cost".into(),
-                serde_json::json!({"usd": (usd * 1e6).round() / 1e6, "how": how}),
-            );
-            Ok(Ok(timing))
-        };
+            return promo_cli::listen::timing(file, said, &ask).map(Ok);
+        }
+        let (usd, how) = promo_speech::transcribe::cost(provider, seconds).map_err(words_err)?;
+        let keys = promo_speech::SystemKeys;
+        let key = promo_speech::KeyStore::key(&keys, provider);
+        if check {
+            return Ok(Err(format!(
+                "transcribing {} ({seconds:.1} s) with {provider} would cost about ${usd:.4} \
+                 ({how}); key: {} — nothing was spent",
+                file.display(),
+                if key.is_some() { "found" } else { "none" }
+            )));
+        }
+        let (key, _) = key.ok_or_else(|| promo_speech::keys::missing_key_message(provider))?;
+        let audio = std::fs::read(file).map_err(|e| format!("{}: {e}", file.display()))?;
+        let name = file
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let spoken =
+            promo_speech::transcribe::transcribe_with_key(provider, &audio, &name, said, &key)?;
+        let mut timing = promo_speech::timing::record(said, &spoken, seconds);
+        timing.extra.insert(
+            "cost".into(),
+            serde_json::json!({"usd": (usd * 1e6).round() / 1e6, "how": how}),
+        );
+        Ok(Ok(timing))
+    };
     // (record, fromCache, stale, notes, project)
     let mut notes: Vec<String> = Vec::new();
     let mut project: Option<(promo_model::ProjectMetadata, String)> = None;
@@ -1932,7 +2004,8 @@ fn words(args: &[String]) -> Result<String, String> {
             ));
             (timing, false, false)
         } else if transcribe.is_some() {
-            match transcribed(&take.file, &take.script, length()?)? {
+            let sung = promo_cli::listen::sung(chosen);
+            match transcribed(&take.file, &take.script, length()?, sung, language.clone())? {
                 Err(said) => return Ok(said),
                 Ok(timing) => {
                     let timing = promo_model::word_cache::store(&path, &take.file, timing)?;
@@ -1965,8 +2038,22 @@ fn words(args: &[String]) -> Result<String, String> {
             }
         } else {
             let options = promo_media::words::AlignOptions { language };
-            let timed = promo_media::words::timing_for(&path, &take, &options, refresh)
-                .map_err(words_err)?;
+            // Unsure, and a local transcriber installed: it hears the take.
+            let listen = promo_cli::listen::listener(&meta);
+            let timed =
+                promo_media::words::timing_with(&path, &take, &options, refresh, Some(&listen))
+                    .map_err(words_err)?;
+            if timed.transcribed {
+                notes.push(format!(
+                    "the aligner was unsure; heard by the local transcriber ({})",
+                    timed
+                        .timing
+                        .extra
+                        .get("model")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("whisper")
+                ));
+            }
             if timed.realigned {
                 notes.push(format!(
                     "aligned again with aligner {}",
@@ -1991,7 +2078,7 @@ fn words(args: &[String]) -> Result<String, String> {
             timing.audio = promo_model::media_cache::source_of(&path).map_err(words_err)?;
             timing
         } else if transcribe.is_some() {
-            match transcribed(&path, &said, probe(&path)?)? {
+            match transcribed(&path, &said, probe(&path)?, false, None)? {
                 Err(said) => return Ok(said),
                 Ok(timing) => timing,
             }
@@ -2000,7 +2087,28 @@ fn words(args: &[String]) -> Result<String, String> {
             timing.audio = promo_model::media_cache::source_of(&path).map_err(words_err)?;
             timing
         } else {
-            promo_media::words::align_file(&path, &said, &Default::default()).map_err(words_err)?
+            let aligned = promo_media::words::align_file(&path, &said, &Default::default())
+                .map_err(words_err)?;
+            // As on a project: an unsure alignment is heard again, when a
+            // local transcriber is installed.
+            let surer = (aligned.confidence < promo_model::speech::TRUSTED_FROM
+                && promo_cli::listen::model_for(None).is_some())
+            .then(|| {
+                let ask = promo_cli::listen::Ask {
+                    sung: sung_flag,
+                    ..Default::default()
+                };
+                promo_cli::listen::timing(&path, &said, &ask).ok()
+            })
+            .flatten()
+            .filter(|heard| heard.confidence > aligned.confidence);
+            match surer {
+                Some(heard) => {
+                    notes.push("the aligner was unsure; heard by the local transcriber".into());
+                    heard
+                }
+                None => aligned,
+            }
         };
         (timing, None, false)
     };
@@ -2580,6 +2688,19 @@ fn validation(project: &Project) -> promo_timeline::report::Report {
     // measured as the mix will, so the warning is the render's number.
     for finding in render::normalize_findings(project) {
         report.warn(finding);
+    }
+    // An unsure take nothing could be placed on, and no local transcriber
+    // to hear it (issue #36): the one line that fixes it, offline and free.
+    let unsure = report
+        .messages()
+        .iter()
+        .any(|m| m.contains("\" is unsure ("));
+    if unsure && promo_cli::listen::model_for(None).is_none() {
+        report.notes.push(format!(
+            "a take's word timing is unsure: a local transcriber hears such takes (songs, \
+             voices the aligner cannot follow) and times them offline — {}",
+            promo_cli::listen::install_hint(None)
+        ));
     }
     report
 }
