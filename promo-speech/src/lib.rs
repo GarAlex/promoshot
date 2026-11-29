@@ -1351,6 +1351,8 @@ pub fn settle_languages(
         .unwrap_or(0);
     let mut report: Vec<String> = Vec::new();
     let mut spent = 0usize;
+    // Report lines that are a request's note, not a narration.
+    let mut notes = 0usize;
     // Lines a Gemini request answered that the walk has not written yet.
     let mut voiced: std::collections::HashMap<Member, VoicedLine> = Default::default();
     let runs = gemini_runs(doc, languages);
@@ -1397,6 +1399,7 @@ pub fn settle_languages(
                     .ok_or_else(|| format!("{id}: no Gemini request holds this line"))?;
                 let lines = voice_run(synth, run).map_err(|e| format!("{id}: {e}"))?;
                 if run.members.len() > 1 || run.dialogue.is_some() {
+                    notes += 1;
                     report.push(format!(
                         "{}: one Gemini request, {} line(s) in {} voice(s)",
                         run.dialogue.as_deref().unwrap_or(&id),
@@ -1504,7 +1507,7 @@ pub fn settle_languages(
     if !report.is_empty() {
         report.push(format!(
             "{} narration(s), {spent} newly synthesized",
-            report.len()
+            report.len() - notes
         ));
     }
     Ok(report)
@@ -1824,6 +1827,13 @@ mod tests {
             report
                 .iter()
                 .any(|l| l == "scene1: one Gemini request, 3 line(s) in 2 voice(s)"),
+            "{report:?}"
+        );
+        // The request's note is not a narration: the tally counts takes.
+        let generated = report.iter().filter(|l| l.contains(": generated")).count();
+        assert_eq!(
+            report.last().unwrap(),
+            &format!("{generated} narration(s), {generated} newly synthesized"),
             "{report:?}"
         );
         // Each line its own take, as long as its own words plus the pads.
