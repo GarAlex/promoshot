@@ -2,7 +2,7 @@
 
 Releases follow `0.MINOR.PATCH` until 1.0: MINOR moves for a new format rung (`minReaderVersion`), a new tool, or user/agent-visible behaviour changes; PATCH is for fixes and packaging updates.
 
-## 0.8.0 — unreleased
+## 0.8.0 — 2026-11-29
 
 - `promo story` / `promo_story` (#41): a dialogue show from one data file — a title over the hook, a still per scene over its voice lines (chained with `after`, played out), camera moves landing on words, tags, cards, stickers and particles on words, the song with its stills over its lines and an end card on its last — cut 16:9 or 9:16 (the `reel` scenes, their `tall` pictures). Everything is timed on speech positions, so the project re-times itself when a take changes. A layer's own length may now end on its own take's words (a song cut after its last line).
 - Paper cards (#42): a caption's `runs` (each its own size, colour and weight — a two-colour headline over a byline), a `plate` of paper behind it (`indexCard` ruled with a torn foot and a shadow, a kraft `tag`, `tape`), `fitWidth` to shrink the type to a width, and `rotation` on captions. Deterministic paper grain, read back identical across renders.
