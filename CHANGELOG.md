@@ -2,7 +2,7 @@
 
 Releases follow `0.MINOR.PATCH` until 1.0: MINOR moves for a new format rung (`minReaderVersion`), a new tool, or user/agent-visible behaviour changes; PATCH is for fixes and packaging updates.
 
-## Unreleased
+## 0.8.2 — 2026-11-29
 
 - `fitContent` plays out the part a layer plays at its speed: a media cut's stretch (a hook cut of the song file), a resource trim, a sped-up line — no hand-set length (#41).
 - A transcription is no longer a "mismatch" (confidence 0.3) for words heard before or after the part its script covers: a song heard whole whose script is its last chorus keeps its confidence, so its captions and song length are made (#41).
