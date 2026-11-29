@@ -76,6 +76,18 @@ USAGE:
         chords (the rest), mixed into the take. --as is lego's track_name
         (strings, synth, keyboard, drums…; else read from the caption). Needs
         the music model installed; without it, it says so
+    promo chapters <project-dir> [--min-gap <s>] [--json]
+        the project's chapter markers as a video description's list,
+        `m:ss Title` one a line: the first at 0:00 (an Intro added when no
+        chapter starts there), a chapter closer than --min-gap (default 10 s)
+        to the one before or to the end dropped — the later one — and what
+        was dropped said on stderr. The same chapters `promo video` writes
+        into the mp4
+    promo doctor  [--json]
+        what this machine has for each command: ffmpeg and ffprobe (video,
+        the mix, compressed audio, measuring media), the GPU a render runs
+        on, the MIDI sound bank, a headless transcriber — each with what
+        needs it and the fix. Exit 1 when a render could not run here
     promo loudness <project-dir> [--resource <id>] [--target <lufs>]
                   [--tolerance <lu>] [--json]
         loudness as the mix hears it: per sounding layer (its resource
@@ -94,9 +106,12 @@ USAGE:
         downloads the pinned Hugging Face files, verifies each SHA-256 and
         resumes an interrupted download
     promo resource add <project-dir> <file> [--id <id>] [--name <text>] [--json]
-        copy a picture, a clip or an SVG into Resources/ and declare it. An
-        SVG stays itself: a vector resource the core draws sharp at any size,
-        its text kept as outlines in Resources/.svg/ (no fonts at render)
+        copy a picture, a clip, a sound (wav, mp3, m4a, flac, ogg…) or an SVG
+        into Resources/ and declare it, measured: a sound's duration, a
+        picture's pixels. An SVG stays itself: a vector resource the core
+        draws sharp at any size, its text kept as outlines in Resources/.svg/
+        (no fonts at render). A resource written by hand without those
+        numbers is measured on every open; validate notes it
     promo media activity <video> [--rate <n>] [--pointer <pointer.json>]
                   [--masks auto|phone|desktop|none]
         where a screen recording's picture changed, as the resource's
@@ -157,6 +172,7 @@ OPTIONS (`promo <command> --help` lists the ones a command takes):
                    loudness: the mix's target; exit 1 when it is outside
     --tolerance <lu>
                    loudness, with --target: how far off passes (default 1.5)
+    --min-gap <s>  chapters: the least time between chapters (default 10)
     --refresh      beats, words: measure again, replacing the cached answer
     --meter <n>    beats: beats per bar, 1–16 (default 4)
     --bpm-hint <n> beats: the tempo to look near; on a project it is kept as
@@ -305,6 +321,19 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     if command == "sounds" {
         println!("{}", sounds(rest)?);
         return Ok(ExitCode::SUCCESS);
+    }
+    if command == "chapters" {
+        println!("{}", chapters(rest)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    if command == "doctor" {
+        let (answer, renders) = doctor(rest.iter().any(|a| a == "--json"));
+        println!("{answer}");
+        return Ok(if renders {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
     }
     if command == "loudness" {
         let (answer, within) = loudness(rest)?;
@@ -1418,6 +1447,247 @@ fn beats(args: &[String]) -> Result<String, String> {
 /// and spends nothing). `--timeline` adds the times on the output timeline
 /// through the first layer that plays the take; `--prune` removes records
 /// no file in Resources/ has.
+/// `promo chapters`: the chapter markers as a description's list, under
+/// the rules the platforms apply — first at 0:00, at least `--min-gap`
+/// apart and from the end.
+fn chapters(args: &[String]) -> Result<String, String> {
+    let mut dir: Option<PathBuf> = None;
+    let mut gap = 10.0;
+    let mut json = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--json" => json = true,
+            "--min-gap" => {
+                let text = args.get(i + 1).ok_or("--min-gap: expected seconds")?;
+                gap = text
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|g| g.is_finite() && *g >= 0.0)
+                    .ok_or_else(|| format!("--min-gap: expected seconds, got `{text}`"))?;
+                i += 1;
+            }
+            other if other.starts_with("--") => {
+                return Err(format!("chapters: unknown option `{other}`"))
+            }
+            other if dir.is_none() => dir = Some(PathBuf::from(other)),
+            other => return Err(format!("chapters: unexpected `{other}`")),
+        }
+        i += 1;
+    }
+    let dir = dir.ok_or("chapters: expected a project directory")?;
+    let project = Project::open_with(&dir, promo_cli::project::Analysis::CacheOnly)?;
+    let end = project.duration();
+    let mut marks: Vec<(f64, String)> = project
+        .meta
+        .markers
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter(|m| m.kind == promo_model::MarkerKind::Chapter && m.time.is_finite())
+        .map(|m| (m.time.max(0.0), m.name.trim().to_string()))
+        .collect();
+    if marks.is_empty() {
+        return Err(
+            "chapters: the project has no chapter markers — add them with setMarkers \
+             ({\"time\": 0, \"name\": \"…\", \"kind\": \"chapter\"})"
+                .into(),
+        );
+    }
+    marks.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut dropped = Vec::new();
+    if marks[0].0 > 0.0 {
+        if marks[0].0 < gap {
+            // Close enough to the start to be the start.
+            marks[0].0 = 0.0;
+        } else {
+            marks.insert(0, (0.0, "Intro".into()));
+            dropped.push("added \"Intro\" at 0:00 — the first chapter must start there".into());
+        }
+    }
+    let mut kept: Vec<(f64, String)> = Vec::new();
+    for (time, name) in marks {
+        let name = if name.is_empty() {
+            "Chapter".to_string()
+        } else {
+            name
+        };
+        let after_last = kept.last().is_none_or(|(t, _)| time - t >= gap);
+        let before_end = kept.is_empty() || end - time >= gap;
+        if after_last && before_end {
+            kept.push((time, name));
+        } else {
+            dropped.push(format!(
+                "dropped \"{name}\" at {} — under {gap} s from {}",
+                clock(time),
+                if after_last {
+                    "the end"
+                } else {
+                    "the chapter before"
+                }
+            ));
+        }
+    }
+    for line in &dropped {
+        eprintln!("promo: {line}");
+    }
+    if json {
+        let list: Vec<serde_json::Value> = kept
+            .iter()
+            .map(|(t, n)| serde_json::json!({"time": t, "clock": clock(*t), "name": n}))
+            .collect();
+        return Ok(serde_json::json!({"chapters": list, "notes": dropped}).to_string());
+    }
+    Ok(kept
+        .iter()
+        .map(|(t, n)| format!("{} {n}", clock(*t)))
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+/// `m:ss`, or `h:mm:ss` past an hour — floored, as players show it.
+fn clock(seconds: f64) -> String {
+    let total = seconds.max(0.0).floor() as u64;
+    let (h, m, s) = (total / 3600, total / 60 % 60, total % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+/// `promo doctor`: every outside piece a command leans on, found or not,
+/// with what needs it and the fix (issue #39). The answer, and whether a
+/// render can run here.
+fn doctor(json: bool) -> (String, bool) {
+    struct Check {
+        name: &'static str,
+        found: Option<String>,
+        needed_by: &'static str,
+        fix: &'static str,
+        renders: bool,
+    }
+    let version = |tool: &str| -> Option<String> {
+        let out = std::process::Command::new(tool)
+            .arg("-version")
+            .output()
+            .ok()?;
+        out.status.success().then(|| {
+            String::from_utf8_lossy(&out.stdout)
+                .lines()
+                .next()
+                .unwrap_or(tool)
+                .chars()
+                .take(80)
+                .collect()
+        })
+    };
+    let gpu = match promo_gpu::adapter::choose() {
+        Ok(chosen) => {
+            let info = chosen.adapter.get_info();
+            let how = match chosen.kind {
+                promo_gpu::adapter::AdapterKind::Hardware => "GPU",
+                promo_gpu::adapter::AdapterKind::Lavapipe => "CPU (lavapipe)",
+                promo_gpu::adapter::AdapterKind::OtherCpu => "CPU",
+                promo_gpu::adapter::AdapterKind::SwiftShader => "CPU (SwiftShader, 10-50x slower)",
+            };
+            let bundled = if chosen.bundled.is_some() {
+                ", the bundled one"
+            } else {
+                ""
+            };
+            Some(format!("{} — {how}{bundled}", info.name))
+        }
+        Err(_) => None,
+    };
+    let whisper = match (
+        version("whisper-cli").or_else(|| {
+            std::process::Command::new("whisper-cli")
+                .arg("--help")
+                .output()
+                .ok()
+                .map(|_| "whisper-cli".to_string())
+        }),
+        std::env::var("WHISPER_MODEL")
+            .ok()
+            .filter(|m| Path::new(m).is_file()),
+    ) {
+        (Some(_), Some(model)) => Some(format!("whisper-cli, model {model}")),
+        _ => None,
+    };
+    let checks = [
+        Check {
+            name: "ffmpeg",
+            found: version("ffmpeg"),
+            needed_by: "video, gif, frames and stills of clips, the soundtrack, \
+                        audio effects, words/beats/loudness on compressed audio",
+            fix: "install ffmpeg 6+ (apt-get install ffmpeg / brew install ffmpeg)",
+            renders: true,
+        },
+        Check {
+            name: "ffprobe",
+            found: version("ffprobe"),
+            needed_by: "measuring media (resource add, every open), media probe",
+            fix: "ships with ffmpeg",
+            renders: true,
+        },
+        Check {
+            name: "renderer",
+            found: gpu,
+            needed_by: "still, frames, video, gif, turntable",
+            fix: "a GPU driver, or apt-get install mesa-vulkan-drivers libvulkan1 \
+                  (the Linux tarball carries its own lavapipe/)",
+            renders: true,
+        },
+        Check {
+            name: "sound bank",
+            found: promo_midi::sounds::installed_default().map(|p| p.display().to_string()),
+            needed_by: "MIDI resources in a render",
+            fix: "promo sounds install generaluser",
+            renders: false,
+        },
+        Check {
+            name: "transcriber",
+            found: whisper,
+            needed_by: "promo_transcribe headless (captions from a recording with no script)",
+            fix: "whisper.cpp's whisper-cli on PATH and WHISPER_MODEL set to a ggml model",
+            renders: false,
+        },
+    ];
+    let renders = checks.iter().all(|c| !c.renders || c.found.is_some());
+    if json {
+        let list: Vec<serde_json::Value> = checks
+            .iter()
+            .map(|c| {
+                serde_json::json!({
+                    "name": c.name, "found": c.found, "neededBy": c.needed_by,
+                    "fix": c.found.is_none().then_some(c.fix),
+                })
+            })
+            .collect();
+        return (
+            serde_json::json!({"checks": list, "renders": renders}).to_string(),
+            renders,
+        );
+    }
+    let mut out = String::new();
+    for c in &checks {
+        match &c.found {
+            Some(found) => out.push_str(&format!("✓ {:<12} {found}\n", c.name)),
+            None => out.push_str(&format!(
+                "✗ {:<12} missing — needed by {}; fix: {}\n",
+                c.name, c.needed_by, c.fix
+            )),
+        }
+    }
+    out.push_str(if renders {
+        "renders can run here"
+    } else {
+        "renders cannot run here: ffmpeg, ffprobe and a renderer are all needed"
+    });
+    (out, renders)
+}
+
 /// `promo loudness`: the project's loudness as the mix hears it, and
 /// whether the mix is within a target (issue #38).
 fn loudness(args: &[String]) -> Result<(String, bool), String> {
@@ -2142,8 +2412,52 @@ fn build_proxies(project: &Project, opts: &Options) -> Result<String, String> {
 /// core's report for the file as written (the same the app's
 /// `promo_validate` serves through the FFI) and each layer whose media
 /// this machine cannot open.
+/// `raw` with each resource's measured numbers filled in where the file
+/// left them out — nothing else touched.
+fn with_measured(raw: &str, meta: &promo_model::ProjectMetadata) -> String {
+    let Ok(mut value) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return raw.to_string();
+    };
+    let Some(list) = value.get_mut("resources").and_then(|r| r.as_array_mut()) else {
+        return raw.to_string();
+    };
+    let mut changed = false;
+    for entry in list {
+        let Some(id) = entry.get("id").and_then(|v| v.as_str()).map(str::to_string) else {
+            continue;
+        };
+        let Some(known) = meta.resources.iter().flatten().find(|r| r.id == id) else {
+            continue;
+        };
+        let fields = [
+            ("duration", known.duration),
+            ("pixelWidth", known.pixel_width),
+            ("pixelHeight", known.pixel_height),
+            ("videoNaturalWidth", known.video_natural_width),
+            ("videoNaturalHeight", known.video_natural_height),
+        ];
+        for (key, number) in fields {
+            let missing = entry
+                .get(key)
+                .is_none_or(|v| v.is_null() || v.as_f64().is_some_and(|d| d <= 0.0));
+            if let (true, Some(number)) = (missing, number) {
+                entry[key] = serde_json::json!(number);
+                changed = true;
+            }
+        }
+    }
+    if changed {
+        value.to_string()
+    } else {
+        raw.to_string()
+    }
+}
+
 fn validation(project: &Project) -> promo_timeline::report::Report {
     let raw = std::fs::read_to_string(project.dir.join("metadata.json")).unwrap_or_default();
+    // The file as written, with the media numbers the open measured: the
+    // report judges what every command will use (issue #39).
+    let raw = with_measured(&raw, &project.meta);
     // The CLI opens every file below with a decoder instead of trusting a
     // listing, which also catches a file that is there but cannot be read.
     let mut report = promo_timeline::report::file_report_with(&raw, None, &project.grids)
@@ -2166,6 +2480,43 @@ fn validation(project: &Project) -> promo_timeline::report::Report {
             );
             report
         });
+    // What the open measured because the file left it out (issue #39),
+    // and media that needed measuring and could not be: a take with no
+    // length plays nothing.
+    for line in &project.measured {
+        report.notes.push(format!(
+            "measured {line} — not in the file; every command uses it"
+        ));
+    }
+    for line in &project.unmeasured {
+        report.breaks(line.clone());
+    }
+    // A sounding or moving layer with no length: it plays its media out,
+    // but the composition does not grow to meet it, so a render ends
+    // before it does — often at 0 s. The fix needs no numbers.
+    for layer in project.meta.layers.iter().flatten() {
+        let media = matches!(
+            layer.kind,
+            promo_model::ProjectLayerKind::Audio | promo_model::ProjectLayerKind::Video
+        );
+        if !media || !layer.is_enabled || layer.duration.is_some() || layer.duration_rule.is_some()
+        {
+            continue;
+        }
+        let length = layer
+            .resource_id
+            .as_ref()
+            .and_then(|id| project.resource(id))
+            .and_then(|r| r.duration)
+            .map_or(String::new(), |d| format!(" ({d:.2} s of media)"));
+        report.warn(format!(
+            "layer \"{}\" has no duration{length}: it plays its media, but the composition \
+             does not grow to meet it and a render ends at {:.2} s — give it \
+             \"durationRule\": {{\"kind\": \"fitContent\"}} to play its media out",
+            layer.name,
+            project.duration()
+        ));
+    }
     // A beat clock whose song could not be measured lays out on a stand-in
     // tempo: nothing renders as written.
     for problem in &project.grid_problems {

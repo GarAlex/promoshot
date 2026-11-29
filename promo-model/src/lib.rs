@@ -620,6 +620,7 @@ mod schema_doc_tests {
                 words: Some([1, 3]),
                 sentence: None,
                 of: Some("R".into()),
+                layers: None,
                 lead: Some(0.15),
                 hold: Some(0.25),
                 extra: serde_json::Map::new(),

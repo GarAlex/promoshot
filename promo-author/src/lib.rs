@@ -2181,7 +2181,7 @@ fn vector_record(
 
 /// `promo resource add`: copies a file into `Resources/` and declares it —
 /// an SVG as a vector resource (imported: guards, size, text outlines), a
-/// picture or a clip measured by `probe`. Args: `project`, `file`, and
+/// picture, a clip or a sound measured by `probe`. Args: `project`, `file`, and
 /// optionally `resourceId` and `name`. Answers what was added.
 pub fn add_resource(args: &Value, root: Option<&Path>, probe: Probe) -> Result<String, String> {
     let dir = PathBuf::from(required_str(args, "project")?);
@@ -2226,10 +2226,38 @@ pub fn add_resource(args: &Value, root: Option<&Path>, probe: Probe) -> Result<S
             ext.as_str(),
             "png" | "jpg" | "jpeg" | "heic" | "gif" | "tiff" | "bmp"
         );
-        if !video && !picture {
+        // A take or a song: measured here, so nobody probes it for the
+        // entry (issue #39).
+        let audio = matches!(
+            ext.as_str(),
+            "wav" | "mp3" | "m4a" | "aac" | "flac" | "ogg" | "opus" | "caf" | "aif" | "aiff"
+        );
+        if !video && !picture && !audio {
             return Err(format!(
-                "{}: add takes an SVG, a picture or a clip",
+                "{}: add takes an SVG, a picture, a clip or a sound",
                 source.display()
+            ));
+        }
+        if audio {
+            let seconds = probe(&source, true)
+                .duration
+                .filter(|d| *d > 0.0)
+                .ok_or_else(|| format!("{}: its length could not be measured", source.display()))?;
+            let filename = copy_into_resources(&dir, &source)?;
+            let record = json!({
+                "id": id, "kind": "audio", "filename": filename,
+                "displayName": name.map(str::to_string).unwrap_or_else(|| {
+                    source.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+                }),
+                "addedAt": 0, "duration": seconds, "imageCuts": [], "disabledAudioTrackIndices": []
+            });
+            let resource: ProjectResource = serde_json::from_value(record)
+                .map_err(|e| format!("resource template rejected by the format: {e}"))?;
+            meta.resources.get_or_insert_with(Vec::new).push(resource);
+            write_metadata(&meta, &meta_path)?;
+            return Ok(format!(
+                "added, resource {id} ({filename}, {seconds:.3} s) — play it with an audio layer \
+                 whose resourceID is {id} and \"durationRule\": {{\"kind\": \"fitContent\"}}"
             ));
         }
         let info = probe(&source, video);

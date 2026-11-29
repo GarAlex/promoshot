@@ -122,6 +122,26 @@ impl Take {
         }
     }
 
+    /// The take's source second at output second `t` of its player — the
+    /// inverse of [`Self::out`], a trimmed stretch included. None for a
+    /// stated clock's take before its origin.
+    pub fn source_at(&self, t: f64) -> Option<f64> {
+        match &self.placement {
+            Placement::Stated(origin) => (t >= *origin)
+                .then(|| (t - origin) * crate::mapping::effective_speed(&self.resource)),
+            Placement::Player(p) => {
+                let material = crate::mapping::resource_for_cut(&self.resource, p.cut.as_deref());
+                let local = t - p.start - self.play as f64 * self.period().unwrap_or(0.0);
+                (local >= 0.0).then(|| crate::mapping::timeline_source_time(&material, local))
+            }
+        }
+    }
+
+    /// Source seconds per output second.
+    pub fn speed(&self) -> f64 {
+        crate::mapping::effective_speed(&self.resource).max(1e-6)
+    }
+
     /// One play's length on the timeline, when the layer that plays the
     /// take loops it.
     fn period(&self) -> Option<f64> {
@@ -1107,7 +1127,10 @@ pub(crate) fn speech_pass(
             }
         };
         // `during` places start and length together.
-        if let (Some(during), true) = (layer.during.clone(), during_ids.contains(&layer.id)) {
+        if let (Some(during), true) = (
+            layer.during.clone().filter(|d| d.layers.is_none()),
+            during_ids.contains(&layer.id),
+        ) {
             match speech.during(layer, &during) {
                 Ok((start, end, take, span_label)) => {
                     used.insert(take.clone());
@@ -1341,7 +1364,7 @@ pub fn project_uses_speech(meta: &promo_model::ProjectMetadata) -> bool {
 /// Whether any layer of a scope uses speech timing.
 pub(crate) fn uses_speech(layers: &[ProjectLayer]) -> bool {
     layers.iter().any(|l| {
-        l.during.is_some()
+        l.during.as_ref().is_some_and(|d| d.layers.is_none())
             || l.time_specs
                 .iter()
                 .flatten()
@@ -1453,15 +1476,18 @@ pub(crate) fn findings(
             }
         }
     }
-    // Edges of layers that carry sound, through a word of a take playing
-    // then: a sound that starts or stops mid-word cuts the word. A picture
-    // that comes or goes during one cuts nothing heard (issue #18: 38 such
-    // warnings on a cut, all on silent image layers, buried the real ones).
+    // A sounding layer's own edges, through a word of the take IT plays: a
+    // layer that starts or stops mid-word cuts that word. Only its own
+    // take — an effect that lands on a word of the dialogue cuts nothing,
+    // and was the noise people learned to ignore; a picture coming or
+    // going cuts nothing heard (issue #18). Each layer on its own window,
+    // so a closer cut from the take a hook also plays is judged on the
+    // closer's clock (issue #29).
     fn walk(
         layers: &[ProjectLayer],
         resources: &[ProjectResource],
         silent: &BTreeSet<String>,
-        out: &mut Vec<(String, String, f64)>,
+        out: &mut Vec<(String, String, f64, bool)>,
     ) {
         for l in layers {
             if let Some(m) = l.members.as_deref() {
@@ -1471,9 +1497,9 @@ pub(crate) fn findings(
             {
                 continue;
             }
-            out.push((l.id.clone(), l.name.clone(), l.start_time));
+            out.push((l.id.clone(), l.name.clone(), l.start_time, false));
             if let Some(d) = l.duration {
-                out.push((l.id.clone(), l.name.clone(), l.start_time + d));
+                out.push((l.id.clone(), l.name.clone(), l.start_time + d, true));
             }
         }
     }
@@ -1484,46 +1510,55 @@ pub(crate) fn findings(
         &speech.inputs.silent_media,
         &mut edges,
     );
-    for (layer_id, name, at) in edges {
+    for (layer_id, name, at, is_end) in edges {
         if at <= frame {
             continue;
         }
-        for (id, take) in &takes {
-            // The take's own layer ending inside it is the take being
-            // longer than its layer, said once as that.
-            if take.player().is_some_and(|p| p.id == layer_id) {
-                continue;
-            }
-            let t = &take.timing;
-            let spans: Vec<Option<(f64, f64)>> = t
-                .words
-                .iter()
-                .map(|w| Some((take.out(w.start)?, take.out(w.end)?)))
-                .collect();
-            let Some((i, (from, to))) = spans.iter().enumerate().find_map(|(i, s)| {
-                s.filter(|(a, b)| at > a + frame && at < b - frame)
-                    .map(|s| (i, s))
-            }) else {
-                continue;
-            };
-            let gaps: Vec<f64> = spans
-                .windows(2)
-                .filter_map(|p| Some((p[0]?.1 + p[1]?.0) / 2.0))
-                .collect();
-            let gap = gaps
-                .iter()
-                .copied()
-                .min_by(|a, b| (a - at).abs().total_cmp(&(b - at).abs()));
-            problems.push(TimingProblem::CutMidWord {
-                layer: name.clone(),
-                at,
-                word: t.words[i].text.clone(),
-                take: id.clone(),
-                from,
-                to,
-                gap,
-            });
+        let Ok((take, _)) = speech.take_for(None, &name, Some(&layer_id)) else {
+            continue;
+        };
+        if take.estimated_now || take.timing.estimated {
+            continue;
         }
+        // The take's first player ending inside it is the take being
+        // longer than its layer, said once as that.
+        let primary = takes
+            .get(&take.id)
+            .and_then(Take::player)
+            .is_some_and(|p| p.id == layer_id);
+        if is_end && primary {
+            continue;
+        }
+        // The source second at the edge, just inside the layer.
+        let inside = if is_end { at - frame } else { at + frame };
+        let Some(s) = take.source_at(inside) else {
+            continue;
+        };
+        let t = &take.timing;
+        let speed = take.speed();
+        let margin = frame * speed;
+        let Some(i) = t
+            .words
+            .iter()
+            .position(|w| s > w.start + margin && s < w.end - margin)
+        else {
+            continue;
+        };
+        let gap = t
+            .words
+            .windows(2)
+            .map(|p| (p[0].end + p[1].start) / 2.0)
+            .min_by(|a, b| (a - s).abs().total_cmp(&(b - s).abs()))
+            .map(|g| at + (g - s) / speed);
+        problems.push(TimingProblem::CutMidWord {
+            layer: name.clone(),
+            at,
+            word: t.words[i].text.clone(),
+            take: take.id.clone(),
+            from: t.words[i].start,
+            to: t.words[i].end,
+            gap,
+        });
     }
 }
 

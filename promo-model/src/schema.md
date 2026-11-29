@@ -502,6 +502,13 @@ through the rest; more, and the extras get no slot (validate says which).
 slide's own `startTime` opens it (`{"sentence": 1, "of": "intro",
 "offset": -0.1}`).
 
+Over other layers: `"during": {"layers": ["l1", "l3"], "lead": 0.28,
+"hold": 0.38}` runs a layer from the earliest start among them, less
+lead, to the latest end, plus hold — a scene's still over its lines. With
+the lines chained by `after` (offset 0.18) and each playing its take out
+(`"durationRule": {"kind": "fitContent"}`), a dialogue show lays out with
+no seconds written, and re-times when a take changes.
+
 ## Beat effects — pulse, shake, flash, punch, generator, onbeat
 
 Three generators make keyframes on the beat grid of a layer's clock

@@ -35,6 +35,13 @@ pub struct Project {
     /// or the audio could not be read), each with why
     /// (docs/SPEECH-SYNC.md §4.5).
     pub missing_words: Vec<(String, String)>,
+    /// Numbers the file left out that the open measured from the media —
+    /// a take's duration, a picture's pixels (issue #39) — one line each,
+    /// for validate's notes. Every command uses them; the file is not
+    /// rewritten.
+    pub measured: Vec<String>,
+    /// Media that should have been measured and could not be, with why.
+    pub unmeasured: Vec<String>,
 }
 
 /// Whether opening a project may analyse a song it has no grid for.
@@ -206,6 +213,10 @@ impl Project {
         if let Some(language) = language {
             promo_model::localized::flatten(&mut meta, language)?;
         }
+        // What the file left out about its media, measured before anything
+        // lays out on it: an author never has to probe a file to say how
+        // long it is (issue #39).
+        let (measured, unmeasured) = measure_media(dir, &mut meta);
         // A beat clock's song with no stated grid is measured first.
         let (grids, grid_problems, analyses) = Self::measure_grids(dir, &meta, analysis);
         // A project that times anything on speech gets its takes' word
@@ -250,6 +261,8 @@ impl Project {
             analyses,
             timing,
             missing_words,
+            measured,
+            unmeasured,
         })
     }
 
@@ -357,6 +370,8 @@ impl Project {
             analyses: self.analyses.clone(),
             timing: self.timing.clone(),
             missing_words: self.missing_words.clone(),
+            measured: self.measured.clone(),
+            unmeasured: self.unmeasured.clone(),
         }
     }
 
@@ -617,6 +632,85 @@ impl Project {
             }
         }
     }
+}
+
+/// Fills what the file left out about its media, from the files in
+/// `Resources/`: an audio or video resource's `duration`, a clip's
+/// `videoNaturalWidth`/`Height`, a picture's `pixelWidth`/`Height`. A
+/// layer with no duration then plays its media's length, and a placement
+/// resolves against the real picture. Answers (what was measured, what
+/// could not be).
+fn measure_media(dir: &Path, meta: &mut ProjectMetadata) -> (Vec<String>, Vec<String>) {
+    use promo_model::ProjectResourceKind;
+    let (mut measured, mut unmeasured) = (Vec::new(), Vec::new());
+    for resource in meta.resources.iter_mut().flatten() {
+        if resource.filename.is_empty() || !plain_filename(&resource.filename) {
+            continue;
+        }
+        let Some(path) = ["Resources", "Images"]
+            .into_iter()
+            .map(|sub| dir.join(sub).join(&resource.filename))
+            .find(|p| p.is_file())
+        else {
+            continue;
+        };
+        let no_duration = resource
+            .duration
+            .is_none_or(|d| !(d.is_finite() && d > 0.0));
+        let wants = match resource.kind {
+            ProjectResourceKind::Audio => no_duration,
+            ProjectResourceKind::Video => no_duration || resource.video_natural_width.is_none(),
+            ProjectResourceKind::Image => {
+                resource.pixel_width.is_none() && resource.sprite.is_none() && !is_vector(&path)
+            }
+            _ => false,
+        };
+        if !wants {
+            continue;
+        }
+        let name = format!("\"{}\" ({})", resource.id, resource.filename);
+        if resource.kind == ProjectResourceKind::Image {
+            match image::image_dimensions(&path) {
+                Ok((w, h)) => {
+                    resource.pixel_width = Some(w as f64);
+                    resource.pixel_height = Some(h as f64);
+                    measured.push(format!("{name}: {w}×{h} pixels"));
+                }
+                Err(e) => unmeasured.push(format!("{name}: its size could not be read ({e})")),
+            }
+            continue;
+        }
+        match promo_media::probe_stream(&path) {
+            Ok(info) => {
+                let mut said = Vec::new();
+                if no_duration && info.duration_s > 0.0 {
+                    resource.duration = Some(info.duration_s);
+                    said.push(format!("{:.3} s", info.duration_s));
+                }
+                if resource.kind == ProjectResourceKind::Video
+                    && resource.video_natural_width.is_none()
+                    && info.width > 0
+                {
+                    resource.video_natural_width = Some(info.width as f64);
+                    resource.video_natural_height = Some(info.height as f64);
+                    said.push(format!("{}×{}", info.width, info.height));
+                }
+                if said.is_empty() {
+                    unmeasured.push(format!("{name}: the file says no duration"));
+                } else {
+                    measured.push(format!("{name}: {}", said.join(", ")));
+                }
+            }
+            Err(e) => unmeasured.push(format!("{name}: its length could not be measured ({e})")),
+        }
+    }
+    (measured, unmeasured)
+}
+
+fn is_vector(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("svg"))
 }
 
 #[cfg(test)]

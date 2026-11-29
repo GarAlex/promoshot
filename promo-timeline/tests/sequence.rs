@@ -376,3 +376,85 @@ fn sequence_and_after_resolve_idempotently() {
     assert_eq!(again, once);
     assert_eq!(window(&once, "z").0, 3.5);
 }
+
+/// A scene's still over its lines (issue #39's layout arithmetic): the
+/// lines chained by `after`, the still `during` them from the first start
+/// less its lead to the last end plus its hold — and the next scene's
+/// still over the next lines, with no second written by the author.
+#[test]
+fn a_still_spans_the_layers_it_names() {
+    let line = |id: &str, sort: i64, extra: Value| {
+        let mut l = json!({"id": id, "name": id, "sortIndex": sort, "kind": "audio",
+                           "isEnabled": true, "startTime": 0, "duration": 1.5,
+                           "resourceID": "song", "keyframes": []});
+        for (k, v) in extra.as_object().unwrap() {
+            l[k] = v.clone();
+        }
+        l
+    };
+    let file = project(
+        json!({}),
+        json!([
+            image(
+                "s1",
+                0,
+                json!({"during": {"layers": ["a", "b"], "lead": 0.28, "hold": 0.38}})
+            ),
+            image(
+                "s2",
+                1,
+                json!({"during": {"layers": ["c"], "lead": 0.28, "hold": 0.38}})
+            ),
+            line("a", 2, json!({"startTime": 0.28})),
+            line("b", 3, json!({"after": {"layer": "a", "offset": 0.18}})),
+            line(
+                "c",
+                4,
+                json!({"after": {"layer": "b", "offset": 0.66}, "duration": 2.0})
+            ),
+        ]),
+    );
+    let (meta, report) = resolved(&file);
+    assert!(
+        report.problems.iter().all(|p| !p.is_break()),
+        "{:?}",
+        report.problems
+    );
+    // (start, length)
+    let close =
+        |(a, b): (f64, f64), (x, y): (f64, f64)| (a - x).abs() < 1e-6 && (b - y).abs() < 1e-6;
+    assert!(
+        close(window(&meta, "b"), (1.96, 1.5)),
+        "{:?}",
+        window(&meta, "b")
+    );
+    assert!(
+        close(window(&meta, "s1"), (0.0, 3.84)),
+        "{:?}",
+        window(&meta, "s1")
+    );
+    assert!(
+        close(window(&meta, "c"), (4.12, 2.0)),
+        "{:?}",
+        window(&meta, "c")
+    );
+    assert!(
+        close(window(&meta, "s2"), (3.84, 2.66)),
+        "{:?}",
+        window(&meta, "s2")
+    );
+
+    let broken = project(
+        json!({}),
+        json!([image("s1", 0, json!({"during": {"layers": ["gone"]}}))]),
+    );
+    let (_, report) = resolved(&broken);
+    assert!(
+        report
+            .problems
+            .iter()
+            .any(|p| p.to_string().contains("gone")),
+        "{:?}",
+        report.problems
+    );
+}

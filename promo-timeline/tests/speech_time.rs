@@ -451,12 +451,13 @@ fn missing_timing_lays_out_on_estimate_and_holds_render() {
     assert_eq!(report.speech_clocks[0].words, 11);
 }
 
-/// An edge of a layer that carries sound inside a word of a playing take
-/// warns, with the nearest gap; an edge between words does not, and a
-/// silent layer's edge never does (issue #18) — an image, a muted clip, a
-/// video the caller measured as having no audio track.
+/// A layer cuts a word only of the take IT plays: a second layer of the
+/// narration that stops mid-word warns, with the nearest gap; a song or a
+/// clip whose edge falls inside a narration word cuts nothing (the noise
+/// that taught people to ignore the warning), nor does a picture (issue
+/// #18), nor the take's own first layer (said as "longer than its layer").
 #[test]
-fn cut_mid_word_warns_on_sound_with_the_gap() {
+fn cut_mid_word_warns_only_on_the_layers_own_take() {
     let t = timing(SCRIPT);
     let inside = 2.0 + (t.words[4].start + t.words[4].end) / 2.0;
     let ends_inside = json!({"startTime": {"word": 2, "of": "intro"},
@@ -469,74 +470,48 @@ fn cut_mid_word_warns_on_sound_with_the_gap() {
     };
     let mut clip = sound("clip", "clipV", ends_inside.clone());
     clip["kind"] = json!("video");
+    // The narration again from its start at 9 s, stopping inside "never".
+    let again_end = (t.words[4].start + t.words[4].end) / 2.0;
     let mut file = project(
         json!({}),
         json!([
             voice(json!({})),
             image("a", ends_inside.clone()),
             sound("s", "song", ends_inside.clone()),
-            sound(
-                "b",
-                "song",
-                json!({"startTime": 2.0 + t.words[6].start, "duration": 0.5})
-            ),
             clip,
+            sound(
+                "again",
+                "intro",
+                json!({"startTime": 9.0, "duration": again_end})
+            ),
         ]),
         json!({}),
     );
     file["resources"].as_array_mut().unwrap().push(json!(
         {"id": "clipV", "kind": "video", "filename": "clip.mp4", "displayName": "Clip",
          "addedAt": 0, "duration": 30}));
-    let cuts = |file: &Value, grids: &BeatGrids| -> Vec<String> {
-        resolved_with(file, grids)
-            .1
-            .problems
-            .iter()
-            .filter(|p| matches!(p, TimingProblem::CutMidWord { .. }))
-            .map(|p| p.to_string())
-            .collect()
-    };
-    let found = cuts(&file, &inputs());
+    let found: Vec<String> = resolved_with(&file, &inputs())
+        .1
+        .problems
+        .iter()
+        .filter(|p| matches!(p, TimingProblem::CutMidWord { .. }))
+        .map(|p| p.to_string())
+        .collect();
     assert!(
-        found.iter().any(|m| m.contains("layer \"s\"")
+        found.iter().any(|m| m.contains("layer \"again\"")
             && m.contains("cuts mid-word \"never\"")
             && m.contains("the nearest gap is")),
-        "an audio layer ending mid-word warns: {found:?}"
+        "a layer stopping inside a word of its own take warns: {found:?}"
     );
-    assert!(
-        found.iter().any(|m| m.contains("layer \"clip\"")),
-        "a video with sound warns: {found:?}"
-    );
-    assert!(
-        !found.iter().any(|m| m.contains("layer \"a\"")),
-        "an image cuts no sound: {found:?}"
-    );
-    // b starts on a word's start: not mid-word.
-    assert!(
-        !found.iter().any(|m| m.contains("layer \"b\" at")
-            && m.contains(&format!("{:.2}s", 2.0 + t.words[6].start))),
-        "{found:?}"
-    );
-    assert!(
-        !found.iter().any(|m| m.contains("layer \"VO\"")),
-        "the take's own layer is not a cut through it: {found:?}"
-    );
-    // The clip measured silent, or turned all the way down: no warning.
-    let mut silent = inputs();
-    silent.silent_media.insert("clipV".into());
-    assert!(
-        !cuts(&file, &silent)
-            .iter()
-            .any(|m| m.contains("layer \"clip\"")),
-        "a video with no audio track cuts no sound"
-    );
-    file["resources"][2]["volume"] = json!(0);
-    assert!(
-        !cuts(&file, &inputs())
-            .iter()
-            .any(|m| m.contains("layer \"clip\"")),
-        "a muted video cuts no sound"
-    );
+    for quiet in ["s", "clip", "a", "VO"] {
+        assert!(
+            !found
+                .iter()
+                .any(|m| m.contains(&format!("layer \"{quiet}\""))),
+            "{quiet} cuts no word of its own: {found:?}"
+        );
+    }
+    assert_eq!(found.len(), 1, "{found:?}");
 }
 
 /// `during` places start and length on a span, with lead and hold; the

@@ -240,3 +240,113 @@ fn an_audio_layer_on_a_silent_video_is_named() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// A 16-bit mono WAV of `seconds` of a quiet tone.
+fn write_wav(path: &std::path::Path, seconds: f64) {
+    let rate = 48_000u32;
+    let frames = (seconds * rate as f64) as u32;
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + frames * 2).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16u32.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&1u16.to_le_bytes());
+    bytes.extend_from_slice(&rate.to_le_bytes());
+    bytes.extend_from_slice(&(rate * 2).to_le_bytes());
+    bytes.extend_from_slice(&2u16.to_le_bytes());
+    bytes.extend_from_slice(&16u16.to_le_bytes());
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&(frames * 2).to_le_bytes());
+    for i in 0..frames {
+        let v = (3000.0 * (i as f64 * 440.0 * std::f64::consts::TAU / rate as f64).sin()) as i16;
+        bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
+fn promo(args: &[&str]) -> (bool, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_promo"))
+        .args(args)
+        .output()
+        .expect("run promo");
+    (
+        out.status.success(),
+        String::from_utf8_lossy(&out.stdout).into_owned(),
+    )
+}
+
+/// Issue #39: nobody probes a file to say how long it is. A take written
+/// with only its filename is measured on open, a layer that plays it out
+/// says so with `fitContent` and the project is as long as the take; a
+/// layer with no length at all is named with the fix; and `resource add`
+/// takes a sound and writes its measured entry.
+#[test]
+fn media_the_file_leaves_unmeasured_is_measured() {
+    if Command::new("ffprobe").arg("-version").output().is_err() {
+        eprintln!("skipped: no ffprobe");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("promo-measure-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("Resources")).unwrap();
+    write_wav(&dir.join("Resources/take.wav"), 2.5);
+    let write = |layer_extra: &str| {
+        std::fs::write(
+            dir.join("metadata.json"),
+            format!(
+                r#"{{"id":"P","name":"Measure","createdAt":0,"state":"recorded",
+                "trimStart":0,"trimEnd":0,"videoDuration":0,"subtitles":[],
+                "compositionSettings":{{"canvasWidth":320,"canvasHeight":180}},
+                "layers":[{{"id":"vo","name":"Voice","sortIndex":0,"kind":"audio",
+                  "isEnabled":true,"startTime":0,"resourceID":"take"{layer_extra},"keyframes":[]}}],
+                "resources":[{{"id":"take","kind":"audio","filename":"take.wav",
+                  "displayName":"Take","addedAt":0}}]}}"#
+            ),
+        )
+        .unwrap();
+    };
+    let d = dir.to_str().unwrap();
+
+    write("");
+    let (_, text) = promo(&["validate", d, "--strict"]);
+    assert!(
+        text.contains("measured \"take\" (take.wav): 2.500 s"),
+        "{text}"
+    );
+    assert!(text.contains("has no duration (2.50 s of media)"), "{text}");
+    assert!(text.contains("fitContent"), "{text}");
+
+    write(r#","durationRule":{"kind":"fitContent"}"#);
+    let (_, text) = promo(&["validate", d]);
+    assert!(
+        !text.contains("not known yet"),
+        "the measured length counts: {text}"
+    );
+    let (_, inspected) = promo(&["inspect", d]);
+    assert!(inspected.contains("duration:  2.50s"), "{inspected}");
+
+    let source = dir.join("song.wav");
+    write_wav(&source, 1.25);
+    let (ok, added) = promo(&[
+        "resource",
+        "add",
+        d,
+        source.to_str().unwrap(),
+        "--id",
+        "song",
+    ]);
+    assert!(ok, "{added}");
+    assert!(added.contains("1.250 s"), "{added}");
+    let meta: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("metadata.json")).unwrap()).unwrap();
+    let song = meta["resources"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == "song")
+        .unwrap();
+    assert_eq!(song["kind"], "audio");
+    assert!((song["duration"].as_f64().unwrap() - 1.25).abs() < 0.01);
+    std::fs::remove_dir_all(&dir).ok();
+}

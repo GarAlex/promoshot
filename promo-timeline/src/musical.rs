@@ -869,6 +869,7 @@ pub fn resolve_timing(meta: &mut ProjectMetadata, grids: &BeatGrids) -> TimingRe
             );
         }
         late = plan.place(layers, &scope, speech.as_ref());
+        late.extend(place_layer_spans(layers));
         // A layer the sequence or `after` places is no attachment's: its
         // start anchor sits out the attachment pass, and comes back.
         let held = plan.hold_start_anchors(meta.layers.as_deref_mut().unwrap_or(&mut []));
@@ -1078,6 +1079,7 @@ pub fn resolve_timing(meta: &mut ProjectMetadata, grids: &BeatGrids) -> TimingRe
                 );
             }
             late = plan.place(&mut composition.layers, &scope, speech.as_ref());
+            late.extend(place_layer_spans(&mut composition.layers));
             if numbers(&composition.layers) == before {
                 settled = true;
                 break;
@@ -1957,6 +1959,71 @@ pub fn bars_beats(
         text.trim_end_matches('0').to_string()
     };
     Some(format!("bar {} · beat {beat}", bar as i64 + 1))
+}
+
+/// Each `during` over `layers`: the layer runs from the first of them to
+/// start, less `lead`, to the last to end, plus `hold` — on the numbers of
+/// this round, so a chain of lines placed by `after` carries its scene's
+/// still with it. Answers what could not be placed.
+fn place_layer_spans(layers: &mut [ProjectLayer]) -> Vec<TimingProblem> {
+    let mut problems = Vec::new();
+    let mut placed: Vec<(String, f64, f64)> = Vec::new();
+    for layer in layers.iter() {
+        let Some(during) = layer.during.as_ref() else {
+            continue;
+        };
+        let Some(ids) = during.layers.as_ref() else {
+            continue;
+        };
+        let mut span: Option<(f64, f64)> = None;
+        let mut failed = false;
+        for id in ids {
+            match find(layers, id) {
+                None => {
+                    problems.push(TimingProblem::UnknownLayer {
+                        layer: layer.name.clone(),
+                        field: "during".into(),
+                        id: id.clone(),
+                    });
+                    failed = true;
+                }
+                Some(other) => match other.duration {
+                    Some(d) if d > 0.0 => {
+                        let (a, b) = (other.start_time, other.start_time + d);
+                        span = Some(span.map_or((a, b), |(s, e)| (s.min(a), e.max(b))));
+                    }
+                    _ => {
+                        problems.push(TimingProblem::SpeechNotPlaced {
+                            layer: layer.name.clone(),
+                            what: "during its layers".into(),
+                            why: format!(
+                                "\"{}\" has no length yet (give it a duration or \
+                                 \"durationRule\": {{\"kind\": \"fitContent\"}}); the stored \
+                                 seconds stand",
+                                other.name
+                            ),
+                        });
+                        failed = true;
+                    }
+                },
+            }
+        }
+        if let (false, Some((start, end))) = (failed, span) {
+            let lead = during.lead.unwrap_or(0.0).max(0.0);
+            let hold = during.hold.unwrap_or(0.0).max(0.0);
+            let from = (start - lead).max(0.0);
+            placed.push((layer.id.clone(), from, end + hold - from));
+        }
+    }
+    for (id, start, length) in placed {
+        if let Some(layer) = layers.iter_mut().find(|l| l.id == id) {
+            place_derived(layer, "startTime", "during", start);
+            if length > 0.0 {
+                place_derived(layer, "duration", "during", length);
+            }
+        }
+    }
+    problems
 }
 
 fn find<'a>(layers: &'a [ProjectLayer], id: &str) -> Option<&'a ProjectLayer> {

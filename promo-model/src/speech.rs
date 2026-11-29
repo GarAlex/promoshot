@@ -1439,7 +1439,9 @@ pub enum WordRef {
 }
 
 /// A layer that lasts while a span of a take is said: the span's start −
-/// `lead` to its end + `hold` — `startTime` and `duration` together.
+/// `lead` to its end + `hold` — `startTime` and `duration` together. Or,
+/// with `layers`, while other layers play: from the first of them to start
+/// to the last to end — a scene's still over its lines.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct During {
@@ -1452,6 +1454,11 @@ pub struct During {
     pub sentence: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of: Option<String>,
+    /// Layer ids (the same scope's): the span runs from the earliest
+    /// start among them to the latest end. Takes no word, words, sentence
+    /// or of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layers: Option<Vec<String>>,
     /// Seconds before the span (default 0).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead: Option<f64>,

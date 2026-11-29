@@ -359,13 +359,16 @@ a feature's own section rather than the whole 73 KB —
   file uses whenever they write; for a file you write yourself,
   `promo_validate` names the exact number to declare — copy that. A
   remembered literal is a guess that goes stale.
-- **Measure what you place.** A placed image resource wants
-  `pixelWidth`/`pixelHeight` (a video, `videoNaturalWidth`/`Height`), or
-  a `placement` rule resolves against a SQUARE and lands wrong.
-  `promo_media_probe` answers for one file or several at once
-  (`{"files": ["a.png", "b.png"]}`, keyed by path), and each answer
-  carries the `resource` entry that file becomes — paste it into
-  `resources` rather than assembling one and forgetting the size.
+- **Never measure media yourself.** A placed picture needs its
+  `pixelWidth`/`pixelHeight` (a video, `videoNaturalWidth`/`Height`) and a
+  take its `duration`. Headless, every open measures what a resource
+  leaves out and validate notes it; `promo resource add` (pictures, clips,
+  sounds, SVG) writes the measured entry; `promo_media_probe` answers
+  several files at once with the `resource` entry each becomes. Do not
+  call ffprobe, sips or a script for a number promo already measures. A
+  layer that plays its take out says `"durationRule": {"kind":
+  "fitContent"}` — no seconds; a line after a line says `"after":
+  {"layer": "<prev>", "offset": 0.18}`.
 - **Look before you ship.** `promo_render_frames` samples the piece and
   answers with one contact sheet as an image; the authoring tools and
   `promo_validate` attach a glance of the moment they touched. A

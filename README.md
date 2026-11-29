@@ -68,6 +68,23 @@ Rendering video needs `ffmpeg` (and `ffprobe`) on PATH — frames are composited
 on the GPU and piped to it raw; ffmpeg only decodes and encodes. On a headless
 Linux machine, `mesa-vulkan-drivers` (lavapipe) is enough of a GPU.
 
+### Requirements
+
+`promo doctor` checks this machine and names the fix for anything missing.
+
+| Piece | Needed by | Without it |
+|---|---|---|
+| `ffmpeg` 6+ | video, gif, frames and stills of clips, the soundtrack, audio effects, words/beats/loudness on compressed audio | those commands stop and say so |
+| `ffprobe` (ships with ffmpeg) | measuring media: `resource add`, and every open fills a resource's missing duration or size | a resource written without its numbers is a break |
+| A GPU, or lavapipe | still, frames, video, gif, turntable | the Linux tarball's own `lavapipe/` is used |
+| The GeneralUser GS bank | MIDI resources in a render | `promo sounds install generaluser` |
+| `whisper-cli` + `WHISPER_MODEL` | `promo_transcribe` headless | captions are typed or come from a script |
+
+promo calls ffmpeg itself: an author never runs it. A resource needs only
+its `filename` — duration, pixels and a clip's size are measured on open,
+and validate notes what it measured. An audio or video layer plays its take
+out with `"durationRule": {"kind": "fitContent"}`, no seconds written.
+
 ### Headless Linux, no GPU
 
 The Linux release tarball carries its own CPU renderer: a `lavapipe/` folder
