@@ -1382,6 +1382,7 @@ A reveal can arrive on a narration's words instead of at its own pace —
   receipt covers all of them, and a language's song is sung in it.
   Its words and captions are the lyrics without their tags; `sung`,
   written with the take, is what Lyria says it sang.
+  Timed by the local transcriber, else by `sung`'s `[2.7:]` line stamps.
 
       { "text": "[Chorus]\nShoot it once…", "provider": "lyria",
         "voiceID": "lyria-3.5", "style": "upbeat synth-pop, 118 BPM",

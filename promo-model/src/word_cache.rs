@@ -186,6 +186,9 @@ pub struct Take {
     pub file: PathBuf,
     /// `speech.text`, else `transcript`.
     pub script: String,
+    /// The lines a song provider stamped with their start
+    /// ([`crate::speech::take_lines`]); empty for anything else.
+    pub lines: Vec<(f64, String)>,
 }
 
 /// The project's takes: every audio or video resource with a plain
@@ -211,6 +214,7 @@ pub fn takes(dir: &Path, meta: &ProjectMetadata) -> Vec<Take> {
                 id: r.id.clone(),
                 file: crate::beat_cache::song_file(dir, r),
                 script: crate::speech::take_script(r)?,
+                lines: crate::speech::take_lines(r),
             })
         })
         .collect()

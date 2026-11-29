@@ -2,6 +2,10 @@
 
 Releases follow `0.MINOR.PATCH` until 1.0: MINOR moves for a new format rung (`minReaderVersion`), a new tool, or user/agent-visible behaviour changes; PATCH is for fixes and packaging updates.
 
+## 0.8.0 — unreleased
+
+- Lyria songs timed by the lines Lyria stamps in its answer (#32): with no transcriber installed, a song the aligner is unsure of takes its timing from `speech.sung`'s `[2.7:]` stamps — each line from its stamp, its words spread within it, `lines:lyria` at 0.6, so captions by line and sentence positions are made. On the reporter's song, 117 of 135 words within 0.3 s of their faster-whisper run. A transcriber installed later improves on it once. Empty stamps (`[:]`) are ignored.
+
 ## 0.7.0 — 2026-11-28
 
 - A local transcriber (#36): OpenAI's Whisper in native Rust (candle, Metal on macOS), installed once with `promo transcriber install` (small.en, 969 MB; `small` for other languages, `base.en`). A take the aligner lands under 0.6 — a sung lyric, a voice it cannot follow — is heard by it and mapped onto the script as `transcribed:local`, stored, so captions and karaoke are made where they used to be dropped. `promo words --transcribe local [--sung] [--model]`, and `transcribe: "local"` on `promo_words`. A take with only a `transcript` (a song, an imported recording) is heard as singing: 24 s windows every 12 s, no prompt. On a Lyria song it times the lyric as the reporter's faster-whisper run did (121 of 135 words within 0.1 s), and on Kokoro takes it starts words a median 0.045 s from the voice's own timing.

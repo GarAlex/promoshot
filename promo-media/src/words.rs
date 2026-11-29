@@ -212,10 +212,8 @@ pub fn timing_with(
     // Some(Ok(heard)) to keep; Some(Err(marked)) when it heard no better.
     let second_opinion = |timing: &TakeTiming| -> Option<Result<TakeTiming, TakeTiming>> {
         let listen = listen?;
-        if timing.source != TimingSource::Aligned
-            || timing.confidence >= TRUSTED_FROM
-            || timing.extra.contains_key("listened")
-        {
+        let unsure = timing.source == TimingSource::Aligned && timing.confidence < TRUSTED_FROM;
+        if !(unsure || is_line_record(timing)) || timing.extra.contains_key("listened") {
             return None;
         }
         match listen(take) {
@@ -269,6 +267,9 @@ pub fn timing_with(
                     }
                     None => {}
                 }
+                if let Some(lines) = surer_lines(take, &timing) {
+                    timing = word_cache::store(project, &take.file, lines.clone()).unwrap_or(lines);
+                }
             }
             return Ok(Timed {
                 timing: with_prominence(timing),
@@ -285,6 +286,9 @@ pub fn timing_with(
         Some(Err(marked)) => fresh = marked,
         None => {}
     }
+    if let Some(lines) = surer_lines(take, &fresh) {
+        fresh = lines;
+    }
     let realigned = found.is_some();
     let timing = word_cache::store(project, &take.file, fresh.clone()).unwrap_or(fresh);
     let timing = with_prominence(timing);
@@ -295,6 +299,89 @@ pub fn timing_with(
         realigned,
         transcribed: false,
     })
+}
+
+/// What a line record's source says: the lines a song provider stamped.
+pub const LINE_SOURCE: &str = "lines:lyria";
+
+/// Whether `timing` is a record built from a song's stamped lines — words
+/// spread within each line, not heard — which a transcriber may improve on.
+pub fn is_line_record(timing: &TakeTiming) -> bool {
+    timing
+        .extra
+        .get("granularity")
+        .and_then(serde_json::Value::as_str)
+        == Some("line")
+}
+
+/// The take's stamped lines as its record, when the alignment `timing` is
+/// unsure and the lines are surer (issue #32): any `listened` mark carried
+/// over, so a transcriber that heard no better is not asked again.
+fn surer_lines(take: &promo_model::word_cache::Take, timing: &TakeTiming) -> Option<TakeTiming> {
+    use promo_model::speech::{TimingSource, TRUSTED_FROM};
+    if timing.source != TimingSource::Aligned || timing.confidence >= TRUSTED_FROM {
+        return None;
+    }
+    let mut lines = line_record(&take.script, &take.lines, timing.duration)?;
+    if lines.confidence <= timing.confidence {
+        return None;
+    }
+    lines.audio = timing.audio.clone();
+    if let Some(mark) = timing.extra.get("listened") {
+        lines.extra.insert("listened".into(), mark.clone());
+    }
+    Some(lines)
+}
+
+/// A song's record from the lines its provider stamped (issue #32): each
+/// line runs from its stamp to the next one's (the last for the median
+/// line's length), its words spread over the line by their letters, then
+/// mapped onto the script as any source is. Line by line, not word by
+/// word: sure enough for captions by line and sentence positions (0.6),
+/// and marked `granularity: line` for a transcriber to improve on. None
+/// with fewer than two stamped lines or none inside the take.
+pub fn line_record(script: &str, lines: &[(f64, String)], duration: f64) -> Option<TakeTiming> {
+    use promo_model::speech::{SpokenWord, TimingSource};
+    let lines: Vec<&(f64, String)> = lines.iter().filter(|(at, _)| *at < duration).collect();
+    if lines.len() < 2 {
+        return None;
+    }
+    let mut spans: Vec<f64> = lines.windows(2).map(|w| w[1].0 - w[0].0).collect();
+    spans.sort_by(f64::total_cmp);
+    let typical = spans[spans.len() / 2];
+    let mut words = Vec::new();
+    for (i, (start, text)) in lines.iter().enumerate() {
+        let end = lines
+            .get(i + 1)
+            .map_or_else(|| (start + typical).min(duration), |next| next.0);
+        // The last ~15% of a line is the held note and the breath.
+        let sung = (end - start) * 0.85;
+        let tokens: Vec<&str> = text.split_whitespace().collect();
+        let weight = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).count().max(2) as f64;
+        let total: f64 = tokens.iter().map(|t| weight(t)).sum();
+        let mut at = *start;
+        for t in tokens {
+            let share = sung * weight(t) / total.max(1.0);
+            words.push(SpokenWord {
+                text: t.to_string(),
+                start: at,
+                end: Some(at + share),
+                chars: None,
+            });
+            at += share;
+        }
+    }
+    let spoken = promo_speech::timing::Spoken {
+        words,
+        source: TimingSource::Other(LINE_SOURCE.into()),
+        confidence: promo_model::speech::TRUSTED_FROM,
+        against: script.to_string(),
+    };
+    let mut timing = promo_speech::timing::record(script, &spoken, duration);
+    timing
+        .extra
+        .insert("granularity".into(), serde_json::json!("line"));
+    Some(timing)
 }
 
 /// Each word's prominence (docs/SPEECH-SYNC.md §7.3), 0–1: a z-score over

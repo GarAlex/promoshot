@@ -49,6 +49,7 @@ fn project(name: &str) -> (PathBuf, Take) {
         id: "song".into(),
         file,
         script: SCRIPT.into(),
+        lines: Vec::new(),
     };
     (dir, take)
 }
@@ -154,6 +155,75 @@ fn a_sure_alignment_is_never_second_guessed() {
     };
     let timed = timing_with(&dir, &take, &AlignOptions::default(), false, Some(&listen)).unwrap();
     assert_eq!(asked.get(), 0);
+    assert_eq!(timed.timing.source, TimingSource::Aligned);
+    cleanup(&dir);
+}
+
+/// Issue #32: a Lyria take's stamped lines.
+fn stamped(mut take: Take) -> Take {
+    take.lines = vec![
+        (0.4, "Salt on the window".into()),
+        (1.6, "and rails humming low".into()),
+    ];
+    take
+}
+
+#[test]
+fn stamped_lines_time_an_unsure_song_with_no_transcriber() {
+    let (dir, take) = project("lines");
+    let take = stamped(take);
+    let timed = timing_with(&dir, &take, &AlignOptions::default(), false, None).unwrap();
+    let t = &timed.timing;
+    assert_eq!(t.source.as_text(), "lines:lyria");
+    assert!(promo_media::words::is_line_record(t));
+    assert_eq!(
+        t.confidence,
+        promo_model::speech::TRUSTED_FROM,
+        "sure enough for captions"
+    );
+    // Each line's first word starts on its stamp, its words within it.
+    assert!((t.words[0].start - 0.4).abs() < 1e-6);
+    assert!((t.words[4].start - 1.6).abs() < 1e-6, "{:?}", t.words[4]);
+    assert!(t.words[3].end <= 1.6 + 1e-9);
+    // The last line runs the median line's length (1.2 s), held note and all.
+    assert!(t.words.last().unwrap().end <= 2.8 + 1e-9);
+    cleanup(&dir);
+}
+
+#[test]
+fn a_transcriber_improves_on_the_lines_once() {
+    let (dir, take) = project("lines-then-heard");
+    let take = stamped(take);
+    let options = AlignOptions::default();
+    // Lines first, with no transcriber installed.
+    timing_with(&dir, &take, &options, false, None).unwrap();
+    // Then one is installed: the line record is heard again, once.
+    let asked = Cell::new(0);
+    let listen = |t: &Take| {
+        asked.set(asked.get() + 1);
+        Ok(heard(t))
+    };
+    let timed = timing_with(&dir, &take, &options, false, Some(&listen)).unwrap();
+    assert_eq!(asked.get(), 1);
+    assert_eq!(
+        timed.timing.source,
+        TimingSource::Transcribed("local".into())
+    );
+    timing_with(&dir, &take, &options, false, Some(&listen)).unwrap();
+    assert_eq!(asked.get(), 1);
+    cleanup(&dir);
+}
+
+#[test]
+fn a_take_without_usable_stamps_is_as_before() {
+    let (dir, take) = project("no-lines");
+    // `[:] …` stamps parse to no lines at all.
+    let take = Take {
+        lines: promo_model::speech::stamped_lines("[:] Salt on the window\n[:] and rails"),
+        ..take
+    };
+    assert!(take.lines.is_empty());
+    let timed = timing_with(&dir, &take, &AlignOptions::default(), false, None).unwrap();
     assert_eq!(timed.timing.source, TimingSource::Aligned);
     cleanup(&dir);
 }

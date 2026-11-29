@@ -1982,6 +1982,7 @@ fn words(args: &[String]) -> Result<String, String> {
             id: chosen.id.clone(),
             file: promo_model::beat_cache::song_file(&path, chosen),
             script: promo_model::speech::take_script(chosen).unwrap_or_default(),
+            lines: promo_model::speech::take_lines(chosen),
         };
         let fixes = promo_model::speech::word_fixes(chosen).map_err(words_err)?;
         let length = || {

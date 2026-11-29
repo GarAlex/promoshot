@@ -884,6 +884,49 @@ pub fn sentences_of(script: &Script, words: &[Word]) -> Vec<Sentence> {
 // ---------------------------------------------------------------------------
 // Takes and hand corrections on a resource.
 
+/// The lines a song provider stamped with their start (issue #32): Lyria's
+/// text part says `[2.7:] Salt on the window…` per lyric line, section
+/// markers (`[[A0]]`) between. The lines in order, with their start in
+/// seconds — empty unless at least two lines carry a stamp and the stamps
+/// rise. An empty stamp (`[:] …`, some takes) says nothing.
+pub fn stamped_lines(sung: &str) -> Vec<(f64, String)> {
+    let mut lines = Vec::new();
+    for line in sung.lines() {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix('[') else {
+            continue;
+        };
+        let Some((stamp, text)) = rest.split_once(":]") else {
+            continue;
+        };
+        let (Ok(at), text) = (stamp.trim().parse::<f64>(), text.trim()) else {
+            continue;
+        };
+        if at.is_finite() && at >= 0.0 && !text.is_empty() {
+            lines.push((at, text.to_string()));
+        }
+    }
+    let rising = lines.windows(2).all(|w| w[1].0 > w[0].0);
+    if lines.len() < 2 || !rising {
+        return Vec::new();
+    }
+    lines
+}
+
+/// A take's stamped lines, when a song provider stamped them
+/// ([`stamped_lines`] of `speech.sung`).
+pub fn take_lines(resource: &crate::ProjectResource) -> Vec<(f64, String)> {
+    let speech = resource.extra.get("speech");
+    let song = speech
+        .and_then(|s| s.get("provider"))
+        .and_then(Value::as_str)
+        .is_some_and(is_song);
+    match speech.and_then(|s| s.get("sung")).and_then(Value::as_str) {
+        Some(sung) if song => stamped_lines(sung),
+        _ => Vec::new(),
+    }
+}
+
 /// The script a take says: `speech.text` (what it was bought from), else
 /// the recording's `transcript` — None when neither says anything.
 pub fn take_script(resource: &crate::ProjectResource) -> Option<String> {
@@ -1648,6 +1691,21 @@ pub fn needs_speech_reader(meta: &crate::ProjectMetadata) -> bool {
 mod tests {
     /// The request in words: style, length (never for the 30 s clip), the
     /// language sung in or that there are no vocals, then the lyrics.
+    #[test]
+    fn lyria_line_stamps_are_read_and_empty_ones_ignored() {
+        let sung = "[[A0]]\n[[B1]]\n[2.7:] Salt on the window,\n[5.5:] Out to the headland.\n[[C3]]\n[24.5:] Oh, Uranus";
+        let lines = stamped_lines(sung);
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], (2.7, "Salt on the window,".to_string()));
+        assert_eq!(lines[2].0, 24.5);
+        // The empty form a take sometimes has: no timing at all.
+        assert!(stamped_lines("[:] Out in the hot sun\n[:] Two little feet").is_empty());
+        // One stamp is not a timing; stamps that fall back are not either.
+        assert!(stamped_lines("[2.0:] One line").is_empty());
+        assert!(stamped_lines("[5.0:] a\n[3.0:] b").is_empty());
+        assert!(stamped_lines("[Chorus]\nplain lyrics").is_empty());
+    }
+
     #[test]
     fn a_song_is_timed_by_its_sung_words_not_its_directions() {
         let lyrics =
