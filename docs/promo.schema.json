@@ -2030,7 +2030,23 @@
           ]
         },
         "pathResourceID": {
+          "default": "",
           "type": "string"
+        },
+        "points": {
+          "items": {
+            "items": {
+              "format": "double",
+              "type": "number"
+            },
+            "maxItems": 2,
+            "minItems": 2,
+            "type": "array"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         },
         "startAt": {
           "format": "double",
@@ -2040,9 +2056,6 @@
           ]
         }
       },
-      "required": [
-        "pathResourceID"
-      ],
       "type": "object"
     },
     "MusicalTime": {
@@ -2482,6 +2495,12 @@
           ]
         },
         "opacityOverLife": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "preset": {
           "type": [
             "string",
             "null"

@@ -473,6 +473,7 @@ mod schema_doc_tests {
             transition_percent: Some(80.0),
             motion_path: Some(MotionPath {
                 path_resource_id: "P".into(),
+                points: None,
                 flipped: Some(true),
                 start_at: Some(0.0),
                 end_at: Some(1.0),
@@ -1299,5 +1300,32 @@ mod wire_schema_tests {
     fn the_machine_schema_carries_no_prose() {
         let text = wire_schema().to_string();
         assert!(!text.contains("\"description\""), "types only, as promised");
+    }
+}
+
+#[cfg(test)]
+mod particle_preset_tests {
+    use crate::{particle_preset, ParticleRecipe};
+
+    #[test]
+    fn a_particle_preset_fills_what_the_recipe_leaves_out() {
+        let r = ParticleRecipe {
+            preset: Some("embers".into()),
+            anchor: Some([0.3, 0.8]),
+            ..Default::default()
+        };
+        assert_eq!(r.anchor(), [0.3, 0.8], "a written field wins");
+        assert_eq!(r.gravity(), -0.1, "the preset's rises");
+        assert_eq!(r.colors()[1], "FF6A00");
+        // Not a preset: the recipe's own defaults, as if none were named.
+        let unknown = ParticleRecipe {
+            preset: Some("lava".into()),
+            ..Default::default()
+        };
+        assert!(unknown.preset().is_none());
+        assert_eq!(unknown.gravity(), 0.8);
+        for name in ParticleRecipe::PRESETS {
+            assert!(particle_preset(name).is_some(), "{name}");
+        }
     }
 }

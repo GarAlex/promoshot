@@ -4,6 +4,8 @@ Releases follow `0.MINOR.PATCH` until 1.0: MINOR moves for a new format rung (`m
 
 ## 0.8.0 — unreleased
 
+- Particle presets (#43): `"preset"` on a particle recipe — confetti, sparks, snow (the apps' own), stars, dust, spray, embers, bubbles — with every field written beside it winning. Validate names an unknown one.
+- Inline routes (#43): `"motionPath": {"points": [[x, y], …]}` bends a move along straight legs with no path resource — a hop, a zigzag, footprints stepping — fitted like a drawn path.
 - Overlays on the art (#28): a placement with `"on": "<scene layer>", "at": [x, y]` keeps a picture, drawing or particle field (by its emitter) on that point of the scene's art as the scene's viewport pans and zooms, through the ramp; `offset` nudges in canvas pixels. Measured on rendered frames against the scene's own drawing of a marker, within 1.5 px before, during and after a push-in. Validate names an `on` with no picture to sit on.
 - Lyria songs timed by the lines Lyria stamps in its answer (#32): with no transcriber installed, a song the aligner is unsure of takes its timing from `speech.sung`'s `[2.7:]` stamps — each line from its stamp, its words spread within it, `lines:lyria` at 0.6, so captions by line and sentence positions are made. On the reporter's song, 117 of 135 words within 0.3 s of their faster-whisper run. A transcriber installed later improves on it once. Empty stamps (`[:]`) are ignored.
 

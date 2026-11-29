@@ -319,6 +319,11 @@ pub struct ParticleRecipe {
     pub emit_for: Option<f64>,
     #[serde(default, skip_serializing_if = "is_none")]
     pub seed: Option<u64>,
+    /// A ready-made system to start from ([`ParticleRecipe::PRESETS`]):
+    /// confetti, sparks, snow, stars, dust, spray, embers, bubbles. Every
+    /// field written beside it wins over the preset's.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub preset: Option<String>,
     /// Particles in a STAGE (rung 39): the recipe is a morph between two
     /// bodies, and the flat emitter fields do not apply.
     #[serde(default, skip_serializing_if = "is_none")]
@@ -375,69 +380,283 @@ impl ParticleRecipe {
     pub const SHAPES: [&'static str; 3] = ["dot", "square", "streak"];
     pub const SIZE_CURVES: [&'static str; 3] = ["hold", "shrink", "grow"];
     pub const OPACITY_CURVES: [&'static str; 2] = ["hold", "fade"];
+    pub const PRESETS: [&'static str; 8] = [
+        "confetti", "sparks", "snow", "stars", "dust", "spray", "embers", "bubbles",
+    ];
+
+    /// The recipe `preset` names, when it names one this build knows.
+    pub fn preset(&self) -> Option<&'static ParticleRecipe> {
+        particle_preset(self.preset.as_deref()?)
+    }
     pub fn anchor(&self) -> [f64; 2] {
-        self.anchor.unwrap_or([0.5, 0.5])
+        self.anchor
+            .or_else(|| self.preset()?.anchor)
+            .unwrap_or([0.5, 0.5])
     }
     pub fn extent(&self) -> [f64; 2] {
-        self.extent.unwrap_or([0.0, 0.0])
+        self.extent
+            .or_else(|| self.preset()?.extent)
+            .unwrap_or([0.0, 0.0])
     }
     pub fn rate(&self) -> f64 {
-        self.rate.unwrap_or(40.0)
+        self.rate.or_else(|| self.preset()?.rate).unwrap_or(40.0)
     }
     pub fn burst(&self) -> u32 {
-        self.burst.unwrap_or(0)
+        self.burst.or_else(|| self.preset()?.burst).unwrap_or(0)
     }
     pub fn life(&self) -> [f64; 2] {
-        self.life.unwrap_or([1.0, 2.0])
+        self.life
+            .or_else(|| self.preset()?.life)
+            .unwrap_or([1.0, 2.0])
     }
     pub fn speed(&self) -> [f64; 2] {
-        self.speed.unwrap_or([0.3, 0.6])
+        self.speed
+            .or_else(|| self.preset()?.speed)
+            .unwrap_or([0.3, 0.6])
     }
     pub fn direction(&self) -> f64 {
-        self.direction.unwrap_or(90.0)
+        self.direction
+            .or_else(|| self.preset()?.direction)
+            .unwrap_or(90.0)
     }
     pub fn spread(&self) -> f64 {
-        self.spread.unwrap_or(30.0)
+        self.spread
+            .or_else(|| self.preset()?.spread)
+            .unwrap_or(30.0)
     }
     pub fn gravity(&self) -> f64 {
-        self.gravity.unwrap_or(0.8)
+        self.gravity
+            .or_else(|| self.preset()?.gravity)
+            .unwrap_or(0.8)
     }
     pub fn wind(&self) -> f64 {
-        self.wind.unwrap_or(0.0)
+        self.wind.or_else(|| self.preset()?.wind).unwrap_or(0.0)
     }
     pub fn drag(&self) -> f64 {
-        self.drag.unwrap_or(0.4)
+        self.drag.or_else(|| self.preset()?.drag).unwrap_or(0.4)
     }
     pub fn turbulence(&self) -> f64 {
-        self.turbulence.unwrap_or(0.0)
+        self.turbulence
+            .or_else(|| self.preset()?.turbulence)
+            .unwrap_or(0.0)
     }
     pub fn size(&self) -> [f64; 2] {
-        self.size.unwrap_or([0.008, 0.016])
+        self.size
+            .or_else(|| self.preset()?.size)
+            .unwrap_or([0.008, 0.016])
     }
     pub fn size_over_life(&self) -> &str {
-        self.size_over_life.as_deref().unwrap_or("shrink")
+        self.size_over_life
+            .as_deref()
+            .or_else(|| self.preset()?.size_over_life.as_deref())
+            .unwrap_or("shrink")
     }
     pub fn opacity_over_life(&self) -> &str {
-        self.opacity_over_life.as_deref().unwrap_or("fade")
+        self.opacity_over_life
+            .as_deref()
+            .or_else(|| self.preset()?.opacity_over_life.as_deref())
+            .unwrap_or("fade")
     }
     pub fn colors(&self) -> Vec<String> {
-        match &self.colors {
+        let colors = self
+            .colors
+            .as_ref()
+            .filter(|c| !c.is_empty())
+            .or_else(|| self.preset()?.colors.as_ref());
+        match colors {
             Some(c) if !c.is_empty() => c.clone(),
             _ => vec!["@accent".to_string()],
         }
     }
     pub fn shape(&self) -> &str {
-        self.shape.as_deref().unwrap_or("dot")
+        self.shape
+            .as_deref()
+            .or_else(|| self.preset()?.shape.as_deref())
+            .unwrap_or("dot")
     }
     pub fn spin(&self) -> [f64; 2] {
-        self.spin.unwrap_or([-180.0, 180.0])
+        self.spin
+            .or_else(|| self.preset()?.spin)
+            .unwrap_or([-180.0, 180.0])
     }
     pub fn emit_for(&self) -> Option<f64> {
-        self.emit_for
+        self.emit_for.or_else(|| self.preset()?.emit_for)
     }
     pub fn seed(&self) -> u64 {
-        self.seed.unwrap_or(7)
+        self.seed.or_else(|| self.preset()?.seed).unwrap_or(7)
     }
+}
+
+/// The ready-made systems, as recipes. confetti, sparks and snow are the
+/// apps' own "+ Particles" presets; stars, dust, spray, embers and bubbles
+/// the ones an illustrated story reaches for (issue #43).
+pub fn particle_preset(name: &str) -> Option<&'static ParticleRecipe> {
+    static PRESETS: std::sync::OnceLock<Vec<(&'static str, ParticleRecipe)>> =
+        std::sync::OnceLock::new();
+    let all = PRESETS.get_or_init(|| {
+        let colors = |c: &[&str]| Some(c.iter().map(|s| s.to_string()).collect());
+        let text = |t: &str| Some(t.to_string());
+        vec![
+            (
+                "confetti",
+                ParticleRecipe {
+                    anchor: Some([0.5, 0.1]),
+                    extent: Some([0.6, 0.0]),
+                    burst: Some(200),
+                    rate: Some(0.0),
+                    direction: Some(270.0),
+                    spread: Some(40.0),
+                    speed: Some([0.2, 0.5]),
+                    gravity: Some(0.6),
+                    drag: Some(0.6),
+                    size: Some([0.01, 0.02]),
+                    shape: text("square"),
+                    colors: colors(&["@accent", "FFFFFF", "@edge"]),
+                    life: Some([2.0, 3.0]),
+                    ..Default::default()
+                },
+            ),
+            (
+                "sparks",
+                ParticleRecipe {
+                    anchor: Some([0.5, 0.6]),
+                    rate: Some(80.0),
+                    life: Some([0.4, 0.9]),
+                    speed: Some([0.5, 1.0]),
+                    spread: Some(50.0),
+                    gravity: Some(1.2),
+                    drag: Some(1.0),
+                    size: Some([0.004, 0.008]),
+                    shape: text("streak"),
+                    colors: colors(&["FFD27A", "FFFFFF"]),
+                    ..Default::default()
+                },
+            ),
+            (
+                "snow",
+                ParticleRecipe {
+                    anchor: Some([0.5, -0.05]),
+                    extent: Some([1.1, 0.0]),
+                    rate: Some(30.0),
+                    direction: Some(270.0),
+                    spread: Some(20.0),
+                    speed: Some([0.05, 0.12]),
+                    gravity: Some(0.05),
+                    drag: Some(0.0),
+                    turbulence: Some(0.02),
+                    size: Some([0.006, 0.012]),
+                    shape: text("dot"),
+                    colors: colors(&["FFFFFF"]),
+                    life: Some([6.0, 9.0]),
+                    size_over_life: text("hold"),
+                    ..Default::default()
+                },
+            ),
+            // Points that come and go where they are: a night sky.
+            (
+                "stars",
+                ParticleRecipe {
+                    anchor: Some([0.5, 0.5]),
+                    extent: Some([1.0, 1.0]),
+                    rate: Some(24.0),
+                    burst: Some(60),
+                    life: Some([1.5, 3.5]),
+                    speed: Some([0.0, 0.01]),
+                    spread: Some(180.0),
+                    gravity: Some(0.0),
+                    drag: Some(0.0),
+                    size: Some([0.006, 0.016]),
+                    size_over_life: text("hold"),
+                    shape: text("dot"),
+                    colors: colors(&["FFFFFF", "FFF4C2", "CFE3FF"]),
+                    ..Default::default()
+                },
+            ),
+            // Motes drifting in a sunbeam.
+            (
+                "dust",
+                ParticleRecipe {
+                    anchor: Some([0.5, 0.5]),
+                    extent: Some([1.0, 1.0]),
+                    rate: Some(30.0),
+                    burst: Some(90),
+                    life: Some([4.0, 7.0]),
+                    speed: Some([0.005, 0.03]),
+                    spread: Some(180.0),
+                    gravity: Some(0.0),
+                    wind: Some(0.01),
+                    drag: Some(0.0),
+                    turbulence: Some(0.015),
+                    size: Some([0.004, 0.009]),
+                    size_over_life: text("hold"),
+                    shape: text("dot"),
+                    colors: colors(&["FFF1D6", "F5E6C8"]),
+                    ..Default::default()
+                },
+            ),
+            // A jet of droplets thrown up and falling back.
+            (
+                "spray",
+                ParticleRecipe {
+                    anchor: Some([0.5, 0.85]),
+                    rate: Some(160.0),
+                    life: Some([0.8, 1.4]),
+                    speed: Some([0.9, 1.3]),
+                    direction: Some(90.0),
+                    spread: Some(14.0),
+                    gravity: Some(1.4),
+                    drag: Some(0.3),
+                    size: Some([0.005, 0.01]),
+                    shape: text("dot"),
+                    colors: colors(&["BFE6FF", "FFFFFF"]),
+                    ..Default::default()
+                },
+            ),
+            // Glowing bits rising off a fire, wavering as they go.
+            (
+                "embers",
+                ParticleRecipe {
+                    anchor: Some([0.5, 0.9]),
+                    extent: Some([0.3, 0.0]),
+                    rate: Some(40.0),
+                    life: Some([1.5, 3.0]),
+                    speed: Some([0.15, 0.35]),
+                    direction: Some(90.0),
+                    spread: Some(25.0),
+                    gravity: Some(-0.1),
+                    drag: Some(0.2),
+                    turbulence: Some(0.03),
+                    size: Some([0.006, 0.013]),
+                    shape: text("dot"),
+                    colors: colors(&["FFB347", "FF6A00", "FFD27A"]),
+                    ..Default::default()
+                },
+            ),
+            // Bubbles rising and wobbling, kept to the end.
+            (
+                "bubbles",
+                ParticleRecipe {
+                    anchor: Some([0.5, 1.02]),
+                    extent: Some([0.8, 0.0]),
+                    rate: Some(10.0),
+                    life: Some([3.0, 5.0]),
+                    speed: Some([0.05, 0.12]),
+                    direction: Some(90.0),
+                    spread: Some(10.0),
+                    gravity: Some(-0.05),
+                    drag: Some(0.1),
+                    turbulence: Some(0.02),
+                    size: Some([0.01, 0.025]),
+                    size_over_life: text("hold"),
+                    opacity_over_life: text("hold"),
+                    shape: text("dot"),
+                    colors: colors(&["D6F1FF"]),
+                    ..Default::default()
+                },
+            ),
+        ]
+    });
+    all.iter().find(|(n, _)| *n == name).map(|(_, r)| r)
 }
 
 /// What a glTF material SLOT is painted with (rung 29): a colour — a
@@ -2957,6 +3176,10 @@ impl ProjectLayerKeyframe {
                 .placement
                 .as_ref()
                 .is_some_and(|p| p.on.is_some() || p.at.is_some())
+            || self
+                .motion_path
+                .as_ref()
+                .is_some_and(|m| m.points.is_some())
     }
 
     /// Ramp progress `t` (0…1) through this keyframe's easing and its
@@ -3607,9 +3830,16 @@ impl SpriteSheet {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct MotionPath {
-    /// The `path` resource to follow.
-    #[serde(rename = "pathResourceID")]
+    /// The `path` resource to follow. Empty when the route is `points`;
+    /// always written, so a reader that requires it still reads the key.
+    #[serde(rename = "pathResourceID", default)]
     pub path_resource_id: String,
+    /// The route itself, inline (issue #43): `[x, y]` points in any units
+    /// — a footprint trail, a zigzag — fitted like a path resource's
+    /// stroke, its first point onto where the move starts and its last onto
+    /// where it ends. Wins over `pathResourceID`.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub points: Option<Vec<[f64; 2]>>,
     /// Mirror the curve across the straight line between the keyframes, for
     /// when the arc bulges the wrong way and redrawing it is a chore.
     #[serde(default, skip_serializing_if = "is_none")]
@@ -5195,8 +5425,9 @@ impl ProjectMetadata {
                 || l.duck_db.is_some()
                 || l.duck_ramp.is_some()
                 || l.keyframes.iter().any(|k| k.needs_rung_48())
-        }) || resources.iter().any(|r| r.activity.is_some())
-            || crate::musical::carries_ignorable_beat_fields(self)
+        }) || resources.iter().any(|r| {
+            r.activity.is_some() || r.particles.as_ref().is_some_and(|p| p.preset.is_some())
+        }) || crate::musical::carries_ignorable_beat_fields(self)
             || crate::localized::carries_languages(self)
             || crate::speech::carries_ignorable_speech_fields(self)
             || crate::midi::carries_midi(self)

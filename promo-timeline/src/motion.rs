@@ -203,6 +203,10 @@ pub fn path_document_polyline(document: &PathDocument) -> Option<Polyline> {
 /// Only a `path` resource answers: a drawing is content, and content is not a
 /// route.
 pub fn path_polyline(resources: &[ProjectResource], path: &MotionPath) -> Option<Polyline> {
+    // An inline route: the points themselves, straight between.
+    if let Some(points) = path.points.as_ref().filter(|p| p.len() >= 2) {
+        return Polyline::new(points.iter().map(|[x, y]| Point(*x, *y)).collect());
+    }
     let resource = resources
         .iter()
         .find(|r| r.id == path.path_resource_id && r.kind == ProjectResourceKind::Path)?;
@@ -368,6 +372,33 @@ mod tests {
             "path": {"start": [0.0, 0.0], "end": [2.0, 0.0], "controls": controls}
         }]))
         .unwrap()
+    }
+
+    #[test]
+    fn inline_points_are_a_route_fitted_onto_the_move() {
+        // A hop: up and back down, written in its own units.
+        let path: MotionPath = serde_json::from_value(serde_json::json!({
+            "points": [[0, 0], [1, -1], [2, 0]]
+        }))
+        .unwrap();
+        assert_eq!(
+            path.path_resource_id, "",
+            "the key reads with nothing in it"
+        );
+        let route = path_polyline(&[], &path).expect("points are a route");
+        // Fitted onto a 200 px move to the right: the hop's top is 100 up.
+        let top = point_along(&route, Point(0.0, 0.0), Point(200.0, 0.0), false, 0.5);
+        assert!(
+            (top.x() - 100.0).abs() < 1e-6 && (top.y() + 100.0).abs() < 1e-6,
+            "{top:?}"
+        );
+        // Mirrored with `flipped`, it dips instead.
+        let dip = point_along(&route, Point(0.0, 0.0), Point(200.0, 0.0), true, 0.5);
+        assert!((dip.y() - 100.0).abs() < 1e-6, "{dip:?}");
+        // One point is no route; the move stays straight.
+        let one: MotionPath =
+            serde_json::from_value(serde_json::json!({"points": [[0, 0]]})).unwrap();
+        assert!(path_polyline(&[], &one).is_none());
     }
 
     fn motion(resource: &str) -> MotionPath {

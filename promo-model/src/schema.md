@@ -679,6 +679,10 @@ flash layer, or delete it, and the flash generator goes with it.
   which is how a point is encoded everywhere in this format.
   `controls` holds 0, 1 or 2 of them — a line, a quadratic curve or a
   cubic; anything past the second is ignored rather than refused.
+- No resource needed for a route of straight legs: `"motionPath":
+  { "points": [[0, 0], [1, -1], [2, 0], [3, -1], [4, 0]] }` — a
+  zigzag, a hop, footprints stepping — fitted the same way, first point
+  onto where the move starts, last onto where it ends.
 
 ## Viewport — crop, pan, zoom, kenburns, sprite, sprites, sampling, pixel
 
@@ -1817,8 +1821,10 @@ path, `turbulence` wobbles it; `sizeOverLife` hold|shrink|grow,
 `opacityOverLife` hold|fade; `shape` dot|square|streak. Every particle
 is a closed-form function of its birth time, so any frame renders alone
 and the same on every host. The layer's placement, shifts, opacity and
-transitions apply to the whole field. A project with particles carries
-`minReaderVersion: 36`.
+transitions apply to the whole field. `"preset"` starts from a
+ready-made system — confetti, sparks, snow, stars, dust, spray, embers,
+bubbles — and every field written beside it wins: `{ "preset": "embers",
+"anchor": [0.3, 0.8] }`.
 A path can be a ROUTE in the stage (rung 40): a `path` resource with
 `"route": { "points": [[x, y, z], …], "curve": "smooth", "closed":
 false }`, points in stage radii with its own origin anywhere. A

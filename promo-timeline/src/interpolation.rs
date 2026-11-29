@@ -1774,6 +1774,7 @@ mod tests {
             &resources,
             &promo_model::MotionPath {
                 path_resource_id: "PATH".into(),
+                points: None,
                 flipped: None,
                 start_at: None,
                 end_at: None,

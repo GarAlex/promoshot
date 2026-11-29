@@ -1517,6 +1517,16 @@ fn particle_warnings(meta: &ProjectMetadata, out: &mut Report) {
                 resource.display_name, life
             ));
         }
+        if let Some(name) = recipe.preset.as_deref() {
+            if recipe.preset().is_none() {
+                out.breaks(format!(
+                    "resource \"{}\": preset \"{name}\" is not one — {}; its own fields \
+                     and the defaults draw it",
+                    resource.display_name,
+                    promo_model::ParticleRecipe::PRESETS.join(", ")
+                ));
+            }
+        }
         if !promo_model::ParticleRecipe::SHAPES.contains(&recipe.shape()) {
             out.breaks(format!(
                 "resource \"{}\": shape \"{}\" is not one — dot, square or streak",
