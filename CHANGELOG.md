@@ -4,6 +4,7 @@ Releases follow `0.MINOR.PATCH` until 1.0: MINOR moves for a new format rung (`m
 
 ## 0.8.0 — unreleased
 
+- Paper cards (#42): a caption's `runs` (each its own size, colour and weight — a two-colour headline over a byline), a `plate` of paper behind it (`indexCard` ruled with a torn foot and a shadow, a kraft `tag`, `tape`), `fitWidth` to shrink the type to a width, and `rotation` on captions. Deterministic paper grain, read back identical across renders.
 - Built-in stickers (#43): 37 original flat props (sun, star, magnifier, footprints, brain, sieve, note, cassette, rocket, globe, lightbulb, gear, marks…) as vector resources, every shape its own element for the SVG pop-in: `promo sticker list | add <project> <name> [--colors accent=RRGGBB,…]`, and `sticker` on `promo_upsert_layer`.
 - Particle presets (#43): `"preset"` on a particle recipe — confetti, sparks, snow (the apps' own), stars, dust, spray, embers, bubbles — with every field written beside it winning. Validate names an unknown one.
 - Inline routes (#43): `"motionPath": {"points": [[x, y], …]}` bends a move along straight legs with no path resource — a hop, a zigzag, footprints stepping — fitted like a drawn path.

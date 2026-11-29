@@ -843,6 +843,33 @@ flies a title in from the left.
   2.5D; a title with a real side is a text body (rung 34, see Models),
   and `promo_validate` says so.
 
+## Cards — card, cards, paper, plate, runs, styled runs, two colours, fitWidth, fit, index card, tag, tape, tilt
+
+A caption can be a paper card, with no picture drawn for it:
+
+    "captionStyle": { "fontSize": 64, "weight": "heavy",
+      "alignment": "leading", "textColorHex": "2A1F1A",
+      "plate": "indexCard", "fitWidth": 0.55,
+      "placement": { "anchor": "topLeft", "offset": [80, 70] },
+      "runs": [ { "text": "HOW LUCY SHOWED" },
+                { "text": "WALKING CAME FIRST", "colorHex": "B0522F" },
+                { "text": "Milo & Dot · Nov 24, 1974", "fontSize": 30,
+                  "weight": "medium" } ] }
+
+- `runs` are the caption's text in pieces, each its own `fontSize`,
+  `colorHex` and `weight` (what a run leaves out the caption says),
+  each on a new line unless `"sameLine": true`. They are what is
+  drawn: leave `captionText` out, or the same words.
+- `plate` draws paper behind the text instead of the flat panel:
+  `indexCard` (cream, ruled, a torn foot, a soft shadow), `tag` (a
+  kraft luggage tag, point and punched hole on the left) or `tape`
+  (masking tape with torn ends). `backgroundColorHex` tints the
+  paper; the composition's default panel colour does not.
+- `fitWidth` (0–1 of the canvas width) shrinks the type until the
+  widest line fits — never grows it — so no `fontSize` is guessed.
+- `rotation` on the caption's keyframes tilts the card (−2.5 is the
+  hand-placed look) and ramps like a picture's.
+
 ## Reveal — kinetic, typewriter, reveals
 
 A reveal can arrive on a narration's words instead of at its own pace —

@@ -440,6 +440,7 @@ pub fn findings(meta: &ProjectMetadata) -> Report {
     framing_on_model_layers(meta, &mut out);
     swap_warnings(meta, &mut out);
     placement_no_ops(meta, &mut out);
+    caption_cards(meta, &mut out);
     caption_no_ops(meta, &mut out);
     filename_no_ops(meta, &mut out);
     let required = meta.minimum_reader_version();
@@ -647,6 +648,56 @@ fn placeable_layers(meta: &ProjectMetadata) -> Vec<(&promo_model::ProjectLayer, 
 /// it do nothing; a rule that SIZES decides the zoom too; of height, width
 /// and mode the first one given wins; and the numbers are canvas pixels,
 /// so a height of 0.42 — a fraction, meant as 42% — draws nothing at all.
+/// A card's paper and type (issue #42): a plate this build does not draw,
+/// a fit that is not a fraction, and words written twice — runs and a
+/// `captionText` that says something else, which is not drawn.
+fn caption_cards(meta: &ProjectMetadata, out: &mut Report) {
+    let styles = promo_model::nesting::all_layers(meta)
+        .into_iter()
+        .filter_map(|l| {
+            Some((
+                l.name.clone(),
+                l.caption_style.as_ref()?,
+                l.caption_text.as_deref(),
+            ))
+        })
+        .chain(meta.resources.iter().flatten().filter_map(|r| {
+            Some((
+                r.display_name.clone(),
+                r.caption_style.as_ref()?,
+                r.caption_text.as_deref(),
+            ))
+        }))
+        .collect::<Vec<_>>();
+    for (name, style, text) in styles {
+        if let Some(plate) = style.plate.as_deref() {
+            if promo_text::Plate::parse(plate).is_none() {
+                out.breaks(format!(
+                    "caption \"{name}\": plate \"{plate}\" is not one — indexCard, tag or \
+                     tape; the flat panel is drawn"
+                ));
+            }
+        }
+        if let Some(fit) = style.fit_width {
+            if !(fit > 0.0 && fit <= 1.0) {
+                out.breaks(format!(
+                    "caption \"{name}\": fitWidth {fit} is a fraction of the canvas width, \
+                     above 0 and at most 1; it is ignored"
+                ));
+            }
+        }
+        if let (Some(runs), Some(text)) = (style.runs_text(), text) {
+            let said = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+            if !text.trim().is_empty() && said(text) != said(&runs) {
+                out.warn(format!(
+                    "caption \"{name}\": its runs are what is drawn — captionText \
+                     \"{text}\" is not; make it the same words or leave it out"
+                ));
+            }
+        }
+    }
+}
+
 fn placement_no_ops(meta: &ProjectMetadata, out: &mut Report) {
     for (layer, (canvas_width, canvas_height)) in placeable_layers(meta) {
         for keyframe in &layer.keyframes {

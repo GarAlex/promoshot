@@ -107,6 +107,72 @@ pub struct TextStyle {
     /// edges. Closing the rest needs outline emboldening (stem darkening),
     /// which coverage remapping cannot do — see the crate docs.
     pub smoothing: Option<f64>,
+    /// Styled runs (issue #42): the text in pieces with their own size,
+    /// colour and weight. Non-empty, they are the text — the `text` a
+    /// caller passes is not drawn.
+    pub runs: Vec<StyledRun>,
+    /// A paper plate in place of the flat panel.
+    pub plate: Option<Plate>,
+    /// The widest line's most, as a fraction of the canvas width: the
+    /// type shrinks (never grows) until it fits.
+    pub fit_width: Option<f64>,
+}
+
+/// One piece of a caption's text with its own look.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct StyledRun {
+    pub text: String,
+    /// None: the caption's size.
+    pub font_size: Option<f64>,
+    /// None: the caption's colour.
+    pub rgba: Option<[u8; 4]>,
+    /// None: the caption's weight.
+    pub weight: Option<u16>,
+    /// Continues the line before it rather than starting one.
+    pub same_line: bool,
+}
+
+/// The paper a card is drawn on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Plate {
+    /// Cream, ruled, a torn foot and a soft shadow.
+    IndexCard,
+    /// A kraft luggage tag: a point and a punched hole on the left.
+    Tag,
+    /// A strip of masking tape with torn ends.
+    Tape,
+}
+
+impl Plate {
+    pub fn parse(name: &str) -> Option<Plate> {
+        match name {
+            "indexCard" => Some(Plate::IndexCard),
+            "tag" => Some(Plate::Tag),
+            "tape" => Some(Plate::Tape),
+            _ => None,
+        }
+    }
+
+    /// The paper's own colour, when the caption names none.
+    fn paper(self) -> [u8; 4] {
+        match self {
+            Plate::IndexCard => [247, 240, 224, 255],
+            Plate::Tag => [214, 182, 136, 255],
+            Plate::Tape => [240, 228, 176, 225],
+        }
+    }
+}
+
+/// The text runs say, lines joined by newlines.
+pub fn runs_text(runs: &[StyledRun]) -> String {
+    let mut out = String::new();
+    for (i, run) in runs.iter().enumerate() {
+        if i > 0 && !run.same_line {
+            out.push('\n');
+        }
+        out.push_str(&run.text);
+    }
+    out
 }
 
 impl TextStyle {
@@ -143,6 +209,9 @@ impl TextStyle {
             shadow_offset,
             placement,
             smoothing,
+            runs,
+            plate,
+            fit_width,
         } = self;
         TextStyle {
             font_family: font_family.clone(),
@@ -179,6 +248,17 @@ impl TextStyle {
             }),
             // Coverage gamma — dimensionless.
             smoothing: *smoothing,
+            // A run's size is a length; its colour and weight are not.
+            runs: runs
+                .iter()
+                .map(|r| StyledRun {
+                    font_size: r.font_size.map(|f| f * factor),
+                    ..r.clone()
+                })
+                .collect(),
+            plate: *plate,
+            // A fraction of the canvas, which scales with it.
+            fit_width: *fit_width,
         }
     }
 }
@@ -208,6 +288,9 @@ impl Default for TextStyle {
             weight: None,
             placement: None,
             smoothing: None,
+            runs: Vec::new(),
+            plate: None,
+            fit_width: None,
         }
     }
 }
@@ -1375,8 +1458,16 @@ fn rasterize_inner(
     style: &TextStyle,
     draw: bool,
 ) -> Option<RasterizedText> {
-    let text = text.trim();
-    if text.is_empty() {
+    // Runs are the text when there are any (issue #42); their byte ranges
+    // index this exact string, so it is not trimmed.
+    let joined;
+    let text = if style.runs.is_empty() {
+        text.trim()
+    } else {
+        joined = runs_text(&style.runs);
+        joined.as_str()
+    };
+    if text.trim().is_empty() {
         return None;
     }
 
@@ -1402,13 +1493,6 @@ fn rasterize_inner(
         (name, weight)
     });
 
-    let metrics = Metrics::new(
-        style.font_size as f32,
-        (style.font_size * style.line_height) as f32,
-    );
-    let mut buffer = Buffer::new(&mut fonts, metrics);
-    buffer.set_size(Some(text_width as f32), None);
-
     let family = match &resolved {
         ResolvedFamily::Named(name) => Family::Name(name),
         ResolvedFamily::Serif => Family::Serif,
@@ -1431,14 +1515,91 @@ fn rasterize_inner(
     let cjk_attrs = cjk
         .as_ref()
         .map(|(name, weight)| attrs.clone().family(Family::Name(name)).weight(*weight));
-    set_text_with_cjk(&mut buffer, text, &attrs, cjk_attrs.as_ref());
-    buffer.shape_until_scroll(&mut fonts, true);
+    let run_weights: Vec<Weight> = style
+        .runs
+        .iter()
+        .map(|r| {
+            snap_weight(
+                &fonts,
+                &resolved,
+                r.weight.map(Weight).unwrap_or_else(|| style_weight(style)),
+                style.italic,
+            )
+        })
+        .collect();
+    // The text laid out at `scale` of its sizes, wrapped at `wrap`: plain
+    // (with its CJK fallback) or as the runs' spans, each its own size,
+    // colour and weight.
+    let lay = |fonts: &mut FontSystem, scale: f64, wrap: Option<f32>| -> Buffer {
+        let size = style.font_size * scale;
+        let metrics = Metrics::new(size as f32, (size * style.line_height) as f32);
+        let mut buffer = Buffer::new(fonts, metrics);
+        buffer.set_size(wrap, None);
+        if style.runs.is_empty() {
+            set_text_with_cjk(&mut buffer, text, &attrs, cjk_attrs.as_ref());
+        } else {
+            let mut spans: Vec<(&str, Attrs)> = Vec::new();
+            let mut at = 0usize;
+            for (i, run) in style.runs.iter().enumerate() {
+                if i > 0 && !run.same_line {
+                    spans.push((&text[at..at + 1], attrs.clone()));
+                    at += 1;
+                }
+                let end = at + run.text.len();
+                let fs = run.font_size.unwrap_or(style.font_size) * scale;
+                let mut a = attrs
+                    .clone()
+                    .metrics(Metrics::new(fs as f32, (fs * style.line_height) as f32))
+                    .weight(run_weights[i]);
+                if let Some(c) = run.rgba {
+                    a = a.color(cosmic_text::Color::rgba(c[0], c[1], c[2], c[3]));
+                }
+                spans.push((&text[at..end], a));
+                at = end;
+            }
+            buffer.set_rich_text(spans, &attrs, Shaping::Advanced, None);
+        }
+        buffer.shape_until_scroll(fonts, true);
+        buffer
+    };
+
+    // Fitted (issue #42): the widest line, unwrapped, shrinks the type
+    // until it fits `fitWidth` of the canvas — never grows it. The fit
+    // also sets the wrap width.
+    let mut scale = 1.0;
+    let text_width = match style.fit_width {
+        Some(fit) => {
+            let target = (fit * canvas_width - style.padding * 2.0).max(10.0);
+            let probe = lay(&mut fonts, 1.0, None);
+            let widest = probe
+                .layout_runs()
+                .map(|r| r.line_w as f64 + style.tracking * (r.glyphs.len().max(1) - 1) as f64)
+                .fold(0.0f64, f64::max);
+            // Shaping is not perfectly linear in size (hinting, rounding),
+            // so the fit leaves 1.5% of slack: a line scaled exactly to the
+            // target can come back a hair wider and wrap.
+            if widest > target {
+                scale = target / widest * 0.985;
+            }
+            target
+        }
+        None => text_width,
+    };
+    let panel_width = match style.fit_width {
+        Some(_) => text_width + style.padding * 2.0,
+        None => panel_width,
+    };
+    let metrics = Metrics::new(
+        (style.font_size * scale) as f32,
+        (style.font_size * scale * style.line_height) as f32,
+    );
+    let buffer = lay(&mut fonts, scale, Some(text_width as f32));
 
     // Letter spacing is not a shaping feature here — cosmic-text has none —
     // so it is applied when the glyphs are placed: every glyph after the
     // first on a line moves right by one more step. The width has to know,
     // or the box would crop the letters it just opened out.
-    let tracking = style.tracking;
+    let tracking = style.tracking * scale;
     let opened = |glyphs: usize| tracking * (glyphs.max(1) - 1) as f64;
 
     // Measured, not assumed: the widest run decides the box width, so a short
@@ -1450,10 +1611,31 @@ fn rasterize_inner(
         line_count += 1;
     }
     let line_height = metrics.line_height as f64;
-    let text_height = (line_count.max(1) as f64 * line_height).ceil();
+    // Runs of several sizes: the lines' own heights, as laid out. One size
+    // keeps the count × height it always was.
+    let text_height = if style.runs.is_empty() {
+        (line_count.max(1) as f64 * line_height).ceil()
+    } else {
+        buffer
+            .layout_runs()
+            .map(|r| (r.line_top + r.line_height) as f64)
+            .fold(line_height, f64::max)
+            .ceil()
+    };
+    // A plate's paper needs room the panel never did: a tag's point and
+    // hole on the left, the tape's torn ends, a card's shadow.
+    let font_px = style.font_size * scale;
+    let (plate_left, plate_right, plate_bottom) = match style.plate {
+        Some(Plate::Tag) => ((text_height + style.padding * 2.0) * 0.42, 0.0, 0.0),
+        Some(Plate::Tape) => (font_px * 0.35, font_px * 0.35, 0.0),
+        Some(Plate::IndexCard) => (0.0, (font_px * 0.22).max(4.0), (font_px * 0.3).max(5.0)),
+        None => (0.0, 0.0, 0.0),
+    };
 
-    let bg_width = panel_width.min(measured_width.ceil() as f64 + style.padding * 2.0);
-    let bg_height = text_height + style.padding * 2.0;
+    let bg_width = panel_width.min(measured_width.ceil() as f64 + style.padding * 2.0)
+        + plate_left
+        + plate_right;
+    let bg_height = text_height + style.padding * 2.0 + plate_bottom;
     let bg_x = match style.align {
         Align::Leading => style.left_margin,
         Align::Center => style.left_margin + (panel_width - bg_width) / 2.0,
@@ -1486,8 +1668,29 @@ fn rasterize_inner(
     }
     let mut rgba = vec![0u8; (width * height * 4) as usize];
 
-    // Background panel, with anti-aliased rounded corners.
-    if style.background_rgba[3] > 0 {
+    // A plate's paper (issue #42), else the background panel with
+    // anti-aliased rounded corners.
+    if let Some(plate) = style.plate {
+        let paper = if style.background_rgba[3] > 0 {
+            style.background_rgba
+        } else {
+            plate.paper()
+        };
+        let baselines: Vec<f64> = buffer
+            .layout_runs()
+            .map(|r| r.line_y as f64 + style.padding)
+            .collect();
+        draw_plate(
+            &mut rgba,
+            width,
+            height,
+            plate,
+            paper,
+            font_px,
+            &baselines,
+            [plate_left, plate_right, plate_bottom],
+        );
+    } else if style.background_rgba[3] > 0 {
         fill_rounded_rect(
             &mut rgba,
             width,
@@ -1530,9 +1733,17 @@ fn rasterize_inner(
     } else {
         Vec::new()
     };
+    let mut ink: Vec<[u8; 3]> = if wants_effects && !style.runs.is_empty() {
+        vec![
+            [style.text_rgba[0], style.text_rgba[1], style.text_rgba[2]];
+            (width * height) as usize
+        ]
+    } else {
+        Vec::new()
+    };
     // Horizontal alignment inside the box: the box is already sized to the
     // text, so runs are nudged by the difference for multi-line blocks.
-    let inner_width = bg_width - style.padding * 2.0;
+    let inner_width = bg_width - style.padding * 2.0 - plate_left - plate_right;
     // ALIGNMENT INSIDE THE BOX. The box is shrink-wrapped to the widest
     // line, so a shorter line has to be nudged within it — otherwise a
     // "center" two-line headline draws its short first line flush left
@@ -1558,7 +1769,7 @@ fn rasterize_inner(
             for dx in 0..gw {
                 let px = gx + dx as i32;
                 let py = gy + dy as i32;
-                let x = px as f64 + style.padding;
+                let x = px as f64 + style.padding + plate_left;
                 let y = py as f64 + style.padding;
                 if x < 0.0 || y < 0.0 || x >= width as f64 || y >= height as f64 {
                     continue;
@@ -1567,9 +1778,14 @@ fn rasterize_inner(
                     // Effects on: only the SHAPE is recorded here. Blending
                     // the glyph now would put the fill under the stroke that
                     // is derived from it, and the outline would swallow the
-                    // letter.
+                    // letter. A run's own colour is kept beside it.
                     let index = y as usize * width as usize + x as usize;
                     if let Some(slot) = mask.get_mut(index) {
+                        if a as f32 > *slot {
+                            if let Some(ink) = ink.get_mut(index) {
+                                *ink = [gcolor.r(), gcolor.g(), gcolor.b()];
+                            }
+                        }
                         *slot = slot.max(a as f32);
                     }
                     continue;
@@ -1687,14 +1903,12 @@ fn rasterize_inner(
                 if a <= 0.001 {
                     continue;
                 }
-                blend(
-                    &mut rgba,
-                    width,
-                    x as u32,
-                    y as u32,
-                    [style.text_rgba[0], style.text_rgba[1], style.text_rgba[2]],
-                    a,
-                );
+                let colour = ink.get(y * w + x).copied().unwrap_or([
+                    style.text_rgba[0],
+                    style.text_rgba[1],
+                    style.text_rgba[2],
+                ]);
+                blend(&mut rgba, width, x as u32, y as u32, colour, a);
             }
         }
     }
@@ -1714,6 +1928,181 @@ fn rasterize_inner(
         y,
         lines: line_count.max(1) as u32,
     })
+}
+
+/// A deterministic 0–1 value for an integer lattice point: paper grain and
+/// torn edges that are the same on every host and every frame.
+fn hash01(x: i64, y: i64, seed: u64) -> f64 {
+    let mut h = (x as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ (y as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F)
+        ^ seed.wrapping_mul(0x1656_67B1_9E37_79F9);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+    h ^= h >> 33;
+    (h >> 11) as f64 / (1u64 << 53) as f64
+}
+
+/// Smooth 1-D value noise, 0–1, one feature every `period` px.
+fn wobble(t: f64, period: f64, seed: u64) -> f64 {
+    let u = t / period.max(1.0);
+    let i = u.floor();
+    let f = u - i;
+    let s = f * f * (3.0 - 2.0 * f);
+    let a = hash01(i as i64, 0, seed);
+    let b = hash01(i as i64 + 1, 0, seed);
+    a + (b - a) * s
+}
+
+/// Paints `inside` (canvas-pixel point → in the shape) with `colour` at
+/// 4×4 supersampled coverage, the colour a function of the pixel.
+fn fill_shape(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    inside: &dyn Fn(f64, f64) -> bool,
+    colour: &dyn Fn(u32, u32) -> [u8; 4],
+) {
+    for y in 0..height {
+        for x in 0..width {
+            let mut hits = 0;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    if inside(
+                        x as f64 + (sx as f64 + 0.5) / 4.0,
+                        y as f64 + (sy as f64 + 0.5) / 4.0,
+                    ) {
+                        hits += 1;
+                    }
+                }
+            }
+            if hits == 0 {
+                continue;
+            }
+            let c = colour(x, y);
+            let a = hits as f64 / 16.0 * c[3] as f64 / 255.0;
+            blend(rgba, width, x, y, [c[0], c[1], c[2]], a);
+        }
+    }
+}
+
+/// The paper behind a card (issue #42), drawn into the caption's own box:
+/// `room` is the left, right and bottom space the plate was given beyond
+/// the text and its padding; `baselines` the text lines' baselines (for an
+/// index card's ruling). Grain and torn edges come from fixed noise.
+#[allow(clippy::too_many_arguments)]
+fn draw_plate(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    plate: Plate,
+    paper: [u8; 4],
+    font_px: f64,
+    baselines: &[f64],
+    room: [f64; 3],
+) {
+    let (w, h) = (width as f64, height as f64);
+    let grain = |x: u32, y: u32| -> [u8; 4] {
+        let n = (hash01(x as i64, y as i64, 11) - 0.5) * 10.0
+            + (wobble(x as f64 + y as f64 * 0.3, 9.0, 12) - 0.5) * 6.0;
+        let ch = |c: u8| (c as f64 + n).clamp(0.0, 255.0) as u8;
+        [ch(paper[0]), ch(paper[1]), ch(paper[2]), paper[3]]
+    };
+    match plate {
+        Plate::IndexCard => {
+            let [_, right, bottom] = room;
+            let (pw, ph) = (w - right, h - bottom);
+            let tear = bottom * 0.55;
+            let foot = |x: f64| ph - tear * (0.35 + 0.65 * wobble(x, font_px * 0.45, 21));
+            let on_paper = |x: f64, y: f64| x >= 0.0 && x < pw && y >= 0.0 && y < foot(x);
+            // The shadow: the paper's silhouette, dropped and softened.
+            let (dx, dy) = (right * 0.5, bottom * 0.6);
+            let mut shadow = vec![0f32; (width * height) as usize];
+            for y in 0..height {
+                for x in 0..width {
+                    if on_paper(x as f64 + 0.5 - dx, y as f64 + 0.5 - dy) {
+                        shadow[(y * width + x) as usize] = 1.0;
+                    }
+                }
+            }
+            let soft = blur_mask(&shadow, width as usize, height as usize, bottom * 0.45);
+            for y in 0..height {
+                for x in 0..width {
+                    let a = soft[(y * width + x) as usize] as f64 * 0.3;
+                    if a > 0.002 {
+                        blend(rgba, width, x, y, [40, 30, 20], a);
+                    }
+                }
+            }
+            fill_shape(rgba, width, height, &on_paper, &grain);
+            // Ruled: a red head line, a pale blue line under every text line.
+            let rule = |y: f64, colour: [u8; 3], strength: f64, rgba: &mut [u8]| {
+                let thick = (font_px * 0.035).max(1.0);
+                for x in 0..pw.ceil() as u32 {
+                    for t in 0..thick.ceil() as u32 {
+                        let yy = (y + t as f64).round();
+                        if yy >= 0.0 && yy < foot(x as f64) && yy < h {
+                            blend(rgba, width, x, yy as u32, colour, strength);
+                        }
+                    }
+                }
+            };
+            let descent = font_px * 0.22;
+            for (i, baseline) in baselines.iter().enumerate() {
+                rule(baseline + descent, [126, 166, 205], 0.55, rgba);
+                if i == 0 {
+                    let head = baseline - font_px * 1.05;
+                    if head > 2.0 {
+                        rule(head, [214, 104, 98], 0.6, rgba);
+                    }
+                }
+            }
+        }
+        Plate::Tag => {
+            let [left, _, _] = room;
+            let cut = left * 0.55;
+            let on_tag = |x: f64, y: f64| {
+                if x < 0.0 || x >= w || y < 0.0 || y >= h {
+                    return false;
+                }
+                // The point: corners cut on the left, down to a third.
+                if x < cut {
+                    let edge = (cut - x) / cut * h * 0.34;
+                    if y < edge || y > h - edge {
+                        return false;
+                    }
+                }
+                let (hx, hy, r) = (left * 0.55, h / 2.0, (h * 0.09).min(left * 0.22));
+                (x - hx).powi(2) + (y - hy).powi(2) > r * r
+            };
+            fill_shape(rgba, width, height, &on_tag, &grain);
+            // A darker rim round the punched hole.
+            let (hx, hy, r) = (left * 0.55, h / 2.0, (h * 0.09).min(left * 0.22));
+            let ring = |x: f64, y: f64| {
+                let d = ((x - hx).powi(2) + (y - hy).powi(2)).sqrt();
+                d > r && d < r * 1.45
+            };
+            let rim = [
+                (paper[0] as f64 * 0.72) as u8,
+                (paper[1] as f64 * 0.72) as u8,
+                (paper[2] as f64 * 0.72) as u8,
+                200,
+            ];
+            fill_shape(rgba, width, height, &ring, &|_, _| rim);
+        }
+        Plate::Tape => {
+            let [left, right, _] = room;
+            let teeth = (h / (font_px * 0.3).max(4.0)).round().max(2.0);
+            let zig = |y: f64, seed: u64| {
+                let t = (y / h * teeth).fract();
+                let tri = 1.0 - (t * 2.0 - 1.0).abs();
+                tri * 0.7 + wobble(y, h / teeth, seed) * 0.3
+            };
+            let on_tape = |x: f64, y: f64| {
+                y >= 0.0 && y < h && x >= left * zig(y, 31) && x < w - right * zig(y, 32)
+            };
+            fill_shape(rgba, width, height, &on_tape, &grain);
+        }
+    }
 }
 
 fn blend(rgba: &mut [u8], width: u32, x: u32, y: u32, color: [u8; 3], alpha: f64) {

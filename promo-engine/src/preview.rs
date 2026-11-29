@@ -2011,6 +2011,8 @@ impl PreviewEngine {
                 tl::caption_box_origin(layer, time, (w, h), (canvas.width(), canvas.height()))
                     .unwrap_or((x, y));
             let mut quad = caption_scene_quad(x, y, w, h);
+            // A tilted card (issue #42): the layer's rotation, as a picture's.
+            quad.rotation_deg = tl::layer_rotation(layer, time);
             if let Some((adjust, tint)) = self.adjust_for(layer, time) {
                 quad.adjust = adjust;
                 quad.tint_rgba = tint;
@@ -2076,6 +2078,7 @@ impl PreviewEngine {
         let (x, y) = tl::caption_box_origin(layer, time, (w, h), (canvas.width(), canvas.height()))
             .unwrap_or((raster.x / scale, raster.y / scale));
         let mut quad = caption_scene_quad(x, y, w, h);
+        quad.rotation_deg = tl::layer_rotation(layer, time);
         if let Some((adjust, tint)) = self.adjust_for(layer, time) {
             quad.adjust = adjust;
             quad.tint_rgba = tint;

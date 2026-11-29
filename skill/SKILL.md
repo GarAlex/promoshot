@@ -487,6 +487,9 @@ is for; the schema section says how to write it.
   `"preset"` — confetti, sparks, snow, stars, dust, spray, embers,
   bubbles — and write only what differs; a bang is `burst` with no
   rate. Deterministic: the same frame every time, on every host.
+- **Paper cards** (`cards`) — a title card, an index card, a tag: a
+  caption with `plate` (indexCard, tag, tape), two-colour `runs`,
+  `fitWidth` and a `rotation` of −2.5 — no picture drawn for it.
 - **On the art** (`place`) — a sticker, a doodle or a burst that must
   stay on a face or a hand while the scene pushes in: its placement
   `"on": "<scene layer>", "at": [x, y]` (0–1 of the scene's picture).

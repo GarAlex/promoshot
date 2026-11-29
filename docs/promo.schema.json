@@ -691,6 +691,46 @@
         }
       ]
     },
+    "CaptionRun": {
+      "properties": {
+        "colorHex": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fontSize": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "sameLine": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "text": {
+          "type": "string"
+        },
+        "weight": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SubtitleFontWeight"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
     "ChromaKey": {
       "properties": {
         "colorHex": {
@@ -4779,6 +4819,13 @@
             }
           ]
         },
+        "fitWidth": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
         "fontFamily": {
           "anyOf": [
             {
@@ -4839,6 +4886,12 @@
             }
           ]
         },
+        "plate": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "reveal": {
           "anyOf": [
             {
@@ -4853,6 +4906,15 @@
           "format": "double",
           "type": [
             "number",
+            "null"
+          ]
+        },
+        "runs": {
+          "items": {
+            "$ref": "#/$defs/CaptionRun"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },

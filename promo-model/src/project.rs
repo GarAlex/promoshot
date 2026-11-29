@@ -2519,6 +2519,60 @@ pub struct SubtitleStyle {
     /// offset from the light. Absent means flat.
     #[serde(default, skip_serializing_if = "is_none")]
     pub depth: Option<TextDepth>,
+    /// Styled runs (issue #42): the caption's text in pieces, each with its
+    /// own size, colour and weight — a two-colour headline over a small
+    /// byline on one card. Each run starts a new line unless `sameLine`.
+    /// Present, they ARE the caption's text; `captionText` is not drawn.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub runs: Option<Vec<CaptionRun>>,
+    /// A paper plate behind the text instead of the flat panel (issue
+    /// #42): `indexCard` (cream, ruled, a torn foot and a soft shadow),
+    /// `tag` (a kraft luggage tag, point and hole on the left) or `tape`
+    /// (a strip of masking tape). `backgroundColorHex` tints the paper.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub plate: Option<String>,
+    /// The widest line's most, as a fraction of the canvas width (issue
+    /// #42): the type shrinks — never grows — until it fits, so a card
+    /// needs no guessed `fontSize`.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub fit_width: Option<f64>,
+}
+
+/// One piece of a caption's text with its own look: see
+/// [`SubtitleStyle::runs`]. What a run leaves out, the caption says.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptionRun {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub font_size: Option<f64>,
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub color_hex: Option<String>,
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub weight: Option<SubtitleFontWeight>,
+    /// Continue the line the run before it is on, rather than start one.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub same_line: Option<bool>,
+}
+
+impl SubtitleStyle {
+    /// Fields an older reader ignores (issue #42): stamped 48.
+    pub fn needs_rung_48(&self) -> bool {
+        self.runs.is_some() || self.plate.is_some() || self.fit_width.is_some()
+    }
+
+    /// The text the runs say, lines joined by newlines; None without runs.
+    pub fn runs_text(&self) -> Option<String> {
+        let runs = self.runs.as_ref().filter(|r| !r.is_empty())?;
+        let mut out = String::new();
+        for (i, run) in runs.iter().enumerate() {
+            if i > 0 && run.same_line != Some(true) {
+                out.push('\n');
+            }
+            out.push_str(&run.text);
+        }
+        Some(out)
+    }
 }
 
 /// Extruded type by stacking: see [`SubtitleStyle::depth`].
@@ -5426,7 +5480,15 @@ impl ProjectMetadata {
                 || l.duck_ramp.is_some()
                 || l.keyframes.iter().any(|k| k.needs_rung_48())
         }) || resources.iter().any(|r| {
-            r.activity.is_some() || r.particles.as_ref().is_some_and(|p| p.preset.is_some())
+            r.activity.is_some()
+                || r.particles.as_ref().is_some_and(|p| p.preset.is_some())
+                || r.caption_style
+                    .as_ref()
+                    .is_some_and(SubtitleStyle::needs_rung_48)
+        }) || all.iter().any(|l| {
+            l.caption_style
+                .as_ref()
+                .is_some_and(SubtitleStyle::needs_rung_48)
         }) || crate::musical::carries_ignorable_beat_fields(self)
             || crate::localized::carries_languages(self)
             || crate::speech::carries_ignorable_speech_fields(self)
@@ -6158,6 +6220,13 @@ impl ProjectMetadata {
         layer: &ProjectLayer,
         showing: Option<&str>,
     ) -> Option<String> {
+        // Styled runs (issue #42) are the caption's text when it has them.
+        if let Some(text) = self
+            .caption_style_showing(layer, showing)
+            .and_then(|style| style.runs_text())
+        {
+            return Some(text);
+        }
         self.caption_resource_named(showing)
             .and_then(|resource| resource.caption_text.clone())
             .or_else(|| layer.caption_text.clone())

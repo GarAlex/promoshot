@@ -364,6 +364,21 @@ mod schema_doc_tests {
                 shade: Some(0.6),
                 color_hex: Some("@edge".into()),
             }),
+            runs: Some(vec![
+                CaptionRun {
+                    text: "HOW LUCY SHOWED".into(),
+                    ..Default::default()
+                },
+                CaptionRun {
+                    text: "Nov 24".into(),
+                    font_size: Some(30.0),
+                    color_hex: Some("B0522F".into()),
+                    weight: Some(SubtitleFontWeight::Medium),
+                    same_line: Some(true),
+                },
+            ]),
+            plate: Some("indexCard".into()),
+            fit_width: Some(0.55),
         }
     }
 

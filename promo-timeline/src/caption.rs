@@ -31,6 +31,17 @@ pub fn caption_style(
         ),
         bg_opacity,
     );
+    // A plate's paper takes the caption's OWN background colour; the
+    // composition's default panel (a translucent black bar) is no paper.
+    let plated = style.is_some_and(|s| s.plate.is_some());
+    let background_rgba = match style {
+        Some(s) if plated && s.background_color_hex.is_none() => [0, 0, 0, 0],
+        Some(s) if plated => rgba_bytes(
+            settings.resolve_color(s.background_color_hex.as_deref().unwrap_or_default()),
+            s.background_opacity.unwrap_or(1.0),
+        ),
+        _ => background_rgba,
+    };
     promo_text::TextStyle {
         font_family: style
             .and_then(|s| s.font_family.as_ref())
@@ -111,6 +122,28 @@ pub fn caption_style(
         weight: style.and_then(|s| s.weight).map(|w| w.value()),
         // Let promo-text choose from the text colour.
         smoothing: None,
+        // Issue #42: runs, a paper plate, a fitted size.
+        runs: style
+            .and_then(|s| s.runs.as_ref())
+            .map(|runs| {
+                runs.iter()
+                    .map(|r| promo_text::StyledRun {
+                        text: r.text.clone(),
+                        font_size: r.font_size,
+                        rgba: r
+                            .color_hex
+                            .as_ref()
+                            .map(|hex| rgba_bytes(settings.resolve_color(hex), 1.0)),
+                        weight: r.weight.map(|w| w.value()),
+                        same_line: r.same_line == Some(true),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        plate: style
+            .and_then(|s| s.plate.as_deref())
+            .and_then(promo_text::Plate::parse),
+        fit_width: style.and_then(|s| s.fit_width).filter(|f| *f > 0.0),
     }
 }
 
