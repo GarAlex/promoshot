@@ -101,6 +101,12 @@ pub const HOST_DIFFERENCES: &[Difference] = &[
               report no loudness of their own yet",
     },
     Difference {
+        tool: "promo_story",
+        aspect: Aspect::Tool,
+        only: Host::Headless,
+        why: "writes a whole new episode from files on disk; the app authors in its editor",
+    },
+    Difference {
         tool: "promo_render_still",
         aspect: Aspect::Argument("proxy"),
         only: Host::Headless,
@@ -794,6 +800,21 @@ pub fn tools(host: Host) -> Vec<Value> {
                 "required": ["project", "slides"] }
         }),
         json!({
+            "name": "promo_story",
+            "description": "A dialogue show from one data file (scenes.json: scenes with a \
+                picture and voice lines, camera moves, tags/stickers/particles on words; hook, \
+                song, title and end cards). Writes a NEW project timed on speech positions; \
+                cut wide (16:9) or tall (9:16, the `reel` scenes). Look before rendering.",
+            "inputSchema": { "type": "object",
+                "properties": {
+                    "project": { "type": "string", "description": "The new .promo folder" },
+                    "scenes": { "type": "string", "description": "scenes.json; its files beside it" },
+                    "cut": { "type": "string", "enum": ["wide", "tall"] },
+                    "theme": { "type": "object", "description": "{background, ink, accent, font, captions}" }
+                },
+                "required": ["project", "scenes"] }
+        }),
+        json!({
             "name": "promo_explain",
             "description": "The agent's debugger: why is this layer where it is — the \
                 renderer's OWN numbers at a moment. Per layer: visible and why not, the \
@@ -1033,6 +1054,7 @@ pub fn annotations(host: Host, name: &str) -> Value {
         "promo_upsert_layer" => ("Add or change a layer", false, false, false, false),
         "promo_upsert_keyframe" => ("Add or change a keyframe", false, false, false, false),
         "promo_slideshow" => ("Author a whole show", false, false, false, false),
+        "promo_story" => ("Author a dialogue episode", false, false, false, false),
         // The one door that can DELETE: a layer, a resource, a keyframe.
         "promo_apply" => ("Apply editor commands", false, true, false, false),
         "promo_speak" => ("Synthesize the narration", false, false, false, true),

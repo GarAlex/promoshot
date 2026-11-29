@@ -623,6 +623,9 @@ where
         "promo_slideshow" => {
             promo_author::slideshow(args, config.root.as_deref(), &media::host_probe)
         }
+        "promo_story" => {
+            promo_author::story::tool(args, config.root.as_deref(), &media::host_probe)
+        }
         "promo_schema_full" => {
             let topics: Vec<String> = args
                 .get("topics")
@@ -1132,6 +1135,7 @@ mod tests {
                 "promo_upsert_keyframe",
                 "promo_apply",
                 "promo_slideshow",
+                "promo_story",
                 "promo_explain",
                 "promo_diff",
                 "promo_voices",
@@ -1327,15 +1331,16 @@ mod tests {
             // 56,000 since forkComposition and inComposition's `language`, 0.45 KB;
             // 56,300 since promo_speak's `lyria` songs, 0.25 KB;
             // 56,850 since promo_loudness (issue #38), 0.5 KB with its annotations;
-            // 57,000 since the local transcriber on promo_words (issue #36), 0.06 KB.
-            bytes < 57_000,
+            // 57,000 since the local transcriber on promo_words (issue #36), 0.06 KB;
+            // 57,900 since promo_story (issue #41), 0.8 KB, prose cut to the bone.
+            bytes < 57_900,
             "tools/list is {bytes} bytes; it was 118,533 before the type graph came out, \
              and every request pays for it"
         );
         // And the ceiling is not met by dropping tools or their prose.
         let tools = Value::Array(contract::tools(Host::Headless));
         let tools = tools.as_array().unwrap();
-        assert_eq!(tools.len(), 31);
+        assert_eq!(tools.len(), 32);
         assert!(
             tools
                 .iter()

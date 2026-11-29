@@ -3269,6 +3269,7 @@ dependencies = [
  "promo-model",
  "promo-svg",
  "promo-timeline",
+ "serde",
  "serde_json",
  "uuid",
 ]

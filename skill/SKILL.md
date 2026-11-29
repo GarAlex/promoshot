@@ -176,7 +176,12 @@ its defaults are the source of the first, the person of the second.
      recognizer; without either, captions are typed).
    The repo's `examples/media/talktrack.mp4` is a practice clip whose
    silences and cuts are both real.
-3. **Author** — `promo_slideshow` is the wizard — the apps' own, one
+3. **Author** — an illustrated dialogue episode (scenes of voice lines
+   over a picture, a camera landing on words, tags and stickers that pop
+   on words, a song with stills) is ONE data file: `promo_story`
+   (`promo story <out> --scenes scenes.json --cut wide|tall`) writes the
+   whole project, timed on speech positions, both cuts from one file.
+   Otherwise `promo_slideshow` is the wizard — the apps' own, one
    implementation: pictures and clips in, a complete show out — classic,
    carousel, or an App Store listing sized by the store: one device that
    moves between the shots (a 3D body by default, the drawn frame with

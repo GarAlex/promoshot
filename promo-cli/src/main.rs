@@ -105,6 +105,11 @@ USAGE:
     promo sounds [list | install generaluser]
         the sound banks MIDI renders with (PROMOSHOT_SOUNDS, else the
         per-user folder); install fetches GeneralUser GS and its licence
+    promo story   <out.promo> --scenes <scenes.json> [--cut wide|tall] [--theme <theme.json>]
+        a dialogue show from one data file: title over the hook, a still per
+        scene over its voice lines (chained, played out), a camera, tags,
+        stickers and particles on words, the song with its stills, an end
+        card — 16:9 or 9:16 (the reel's scenes, their tall pictures)
     promo sticker [list | add <project-dir> <name> [--id <id>] [--colors ink=RRGGBB,…]]
         a built-in prop (sun, magnifier, footprints, brain, cassette, …) as a
         vector resource; --colors swaps its inks
@@ -199,6 +204,12 @@ OPTIONS (`promo <command> --help` lists the ones a command takes):
                    words: local — the installed Whisper hears the take,
                    offline; openai or elevenlabs — a provider times it, on
                    the person's key, never automatic
+    --scenes <scenes.json>
+                   story: the episode — scenes, lines, camera, pops, song
+    --cut wide|tall
+                   story: 1920×1080, or 1080×1920 with the reel's scenes
+    --theme <theme.json>
+                   story: {background, ink, accent, font, captions}
     --colors ink=RRGGBB,…
                    sticker add: swap the sticker's inks (sticker list names them)
     --sung         words, with --transcribe local: hear it as singing (a
@@ -369,6 +380,10 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     }
     if command == "transcriber" {
         println!("{}", transcriber(rest)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    if command == "story" {
+        println!("{}", story(rest)?);
         return Ok(ExitCode::SUCCESS);
     }
     if command == "sticker" {
@@ -818,6 +833,50 @@ fn resource(rest: &[String]) -> Result<String, String> {
     } else {
         answer
     })
+}
+
+/// `promo story <out.promo> --scenes scenes.json [--cut wide|tall]
+/// [--theme theme.json]` (issue #41): a dialogue show from one data file.
+fn story(rest: &[String]) -> Result<String, String> {
+    let usage =
+        "story: expected `<out.promo> --scenes scenes.json [--cut wide|tall] [--theme theme.json]`";
+    let out = rest.first().filter(|a| !a.starts_with("--")).ok_or(usage)?;
+    let (mut scenes, mut cut, mut theme) = (None, "wide".to_string(), None);
+    let mut i = 1;
+    while i < rest.len() {
+        let value = rest
+            .get(i + 1)
+            .cloned()
+            .ok_or_else(|| format!("{}: expected a value", rest[i]))?;
+        match rest[i].as_str() {
+            "--scenes" => scenes = Some(PathBuf::from(value)),
+            "--cut" => cut = value,
+            "--theme" => theme = Some(PathBuf::from(value)),
+            other => return Err(format!("story: unknown option `{other}`\n{usage}")),
+        }
+        i += 2;
+    }
+    let scenes = scenes.ok_or(usage)?;
+    let text =
+        std::fs::read_to_string(&scenes).map_err(|e| format!("{}: {e}", scenes.display()))?;
+    let spec: promo_author::story::StorySpec =
+        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", scenes.display()))?;
+    let theme: promo_author::story::Theme = match theme {
+        Some(path) => serde_json::from_str(
+            &std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?,
+        )
+        .map_err(|e| format!("{}: {e}", path.display()))?,
+        None => Default::default(),
+    };
+    let base = scenes.parent().map(Path::to_path_buf).unwrap_or_default();
+    promo_author::story::build(
+        &spec,
+        &base,
+        Path::new(out),
+        promo_author::story::Cut::parse(&cut)?,
+        &theme,
+        &host_probe,
+    )
 }
 
 /// `promo sticker list` and `promo sticker add <project> <name> [--id <id>]

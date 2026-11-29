@@ -205,6 +205,17 @@ impl Take {
             Placement::Stated(_) => None,
         }
     }
+
+    /// The take with its player's end lifted: for a value of the player
+    /// itself — its own length ending on one of its words, a song cut
+    /// 2.5 s after its last line — whose end is the very thing being
+    /// decided, and so cannot trim the words that decide it.
+    fn unbounded(mut self) -> Take {
+        if let Placement::Player(p) = &mut self.placement {
+            p.end = None;
+        }
+        self
+    }
 }
 
 /// Why a value cannot be resolved.
@@ -490,6 +501,14 @@ impl<'a> Speech<'a> {
             }
             Some(n) => vec![take.in_play(n as usize - 1)],
             None => take.each_play(),
+        };
+        // A field of the layer that plays the take: its own end does not
+        // trim the words it is placed on.
+        let own = take.player().is_some_and(|p| p.id == owner.id);
+        let pool: Vec<Take> = if own {
+            pool.into_iter().map(Take::unbounded).collect()
+        } else {
+            pool
         };
         let edge = value.edge.unwrap_or(default);
         let words = &take.timing.words;

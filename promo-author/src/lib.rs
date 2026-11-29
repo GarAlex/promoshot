@@ -24,6 +24,7 @@
 
 pub mod contract;
 pub mod stickers;
+pub mod story;
 
 use std::path::{Path, PathBuf};
 
@@ -35,7 +36,7 @@ use serde_json::{json, Value};
 const WEIGHT_NAMES: &str = "weight: one of ultraLight, thin, light, regular, medium, \
                             semibold, bold, heavy, black";
 
-fn mint() -> String {
+pub(crate) fn mint() -> String {
     uuid::Uuid::new_v4().to_string().to_uppercase()
 }
 
@@ -2133,7 +2134,7 @@ fn is_svg(path: &Path) -> bool {
 /// (promo-svg): the guards, its size, and its text as outlines in
 /// `Resources/.svg/`. Answers the vector resource record and a note of
 /// what the import noticed. A refused file copies nothing.
-fn vector_record(
+pub(crate) fn vector_record(
     dir: &Path,
     source: &Path,
     id: &str,
@@ -2311,7 +2312,11 @@ pub fn add_resource(args: &Value, root: Option<&Path>, probe: Probe) -> Result<S
 
 /// Stages a source into `Resources/`: the host's normalised picture when it
 /// made one (upright sRGB PNG), the file exactly as it arrived otherwise.
-fn stage_into_resources(project: &Path, source: &Path, info: &MediaInfo) -> Result<String, String> {
+pub(crate) fn stage_into_resources(
+    project: &Path,
+    source: &Path,
+    info: &MediaInfo,
+) -> Result<String, String> {
     let Some(png) = info.normalized.as_ref() else {
         return copy_into_resources(project, source);
     };
@@ -2380,7 +2385,7 @@ pub fn write_metadata(meta: &ProjectMetadata, path: &Path) -> Result<(), String>
 
 /// For a path that need not exist yet: the nearest existing ancestor must
 /// be inside the root.
-fn fence_new_path(path: &Path, root: Option<&Path>) -> Result<(), String> {
+pub(crate) fn fence_new_path(path: &Path, root: Option<&Path>) -> Result<(), String> {
     let Some(root) = root else { return Ok(()) };
     let root = std::fs::canonicalize(root).map_err(|e| format!("--root: {e}"))?;
     let mut probe = path.to_path_buf();

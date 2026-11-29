@@ -344,7 +344,9 @@ batch of editor commands (delete, move, update any layer, upsert any
 keyframe, patch a resource) applied atomically, the command schema served
 with it. `promo_explain` answers why a layer is where it is at a time, and
 `promo_diff` what changed since a project was last looked at;
-`promo_transcribe` drafts captions from speech. `promo_voices`
+`promo_story` writes a whole illustrated dialogue episode — scenes of
+voice lines, a camera and pops on words, the song with its stills — from
+one `scenes.json`, 16:9 or 9:16. `promo_transcribe` drafts captions from speech. `promo_voices`
 lists a provider's voices and `promo_speak` synthesizes narration with the
 person's own provider key — or with no key at all, from local voices —
 reusing unchanged text by receipt. The authoring tools answer
