@@ -1019,7 +1019,8 @@ pub fn apply_fixes(timing: &mut TakeTiming, fixes: &[WordFix]) -> Vec<String> {
 }
 
 /// Whether the project carries speech fields an older lossless reader may
-/// simply ignore: a recording's `transcript`, a take's `speech.wordFixes`
+/// simply ignore: a recording's `transcript`, a take's `speech.wordFixes`,
+/// a Gemini dialogue line's `speech.dialogue`, `speaker` and `runHash`
 /// (rung 48).
 pub fn carries_ignorable_speech_fields(meta: &crate::ProjectMetadata) -> bool {
     meta.composition_settings.speech_clock.is_some()
@@ -1031,10 +1032,11 @@ pub fn carries_ignorable_speech_fields(meta: &crate::ProjectMetadata) -> bool {
                 .as_ref()
                 .is_some_and(|c| c.speech_clock.is_some())
                 || r.transcript.is_some()
-                || r.extra
-                    .get("speech")
-                    .and_then(|s| s.get("wordFixes"))
-                    .is_some()
+                || r.extra.get("speech").is_some_and(|s| {
+                    ["wordFixes", "dialogue", "speaker", "runHash"]
+                        .iter()
+                        .any(|k| s.get(k).is_some())
+                })
         })
 }
 

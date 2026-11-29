@@ -2,6 +2,11 @@
 
 Releases follow `0.MINOR.PATCH` until 1.0: MINOR moves for a new format rung (`minReaderVersion`), a new tool, or user/agent-visible behaviour changes; PATCH is for fixes and packaging updates.
 
+## 0.6.0 — unreleased
+
+- `gemini` narration on the Google key (the Gemini API, as Lyria): a fixed roster of 30 voices, no Cloud TTS setup (#33).
+- Dialogues: lines sharing `speech.dialogue` are voiced two speakers to a request and cut back into one take per line at the pauses, each line then a take like any other — no splitter, no `promo words --import` (#40). `speech.runHash` is the request's receipt; editing a line re-voices its request. `promo_speak` check counts the Gemini requests.
+
 ## 0.5.0 — 2026-11-28
 
 - Audio, the same samples in every host: a dynamic `deesser`, a lookahead `limiter` (with one, `normalize` reaches its target on peaky speech), compressor `makeupDb` (#34, #37).

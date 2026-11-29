@@ -50,6 +50,15 @@ impl Synth for ProjectSynth<'_> {
             self.inner.synthesize_timed(provider, voice, text)
         }
     }
+
+    /// A Gemini dialogue's request passes through, or the trait's default
+    /// would refuse every dialogue.
+    fn speak_run(
+        &self,
+        request: &promo_speech::gemini::Request,
+    ) -> Result<promo_speech::gemini::Pcm, String> {
+        self.inner.speak_run(request)
+    }
 }
 
 /// The whole tool: read the document raw (every unknown key preserved),
@@ -134,8 +143,16 @@ pub fn speak(
             )
         };
         let characters: usize = plan.pending.iter().map(|p| p.characters).sum();
+        let requests = if plan.gemini_requests > 0 {
+            format!(
+                " (gemini: {} request(s) — a dialogue's lines go two voices to a request)",
+                plan.gemini_requests
+            )
+        } else {
+            String::new()
+        };
         return Ok(format!(
-            "{}\n{}: {} narration(s), {} settled, {} pending — {verdict}; {characters} characters{}{}{}",
+            "{}\n{}: {} narration(s), {} settled, {} pending — {verdict}; {characters} characters{requests}{}{}{}",
             key_report(keys, plan.providers(), &blockers),
             dir.display(),
             plan.settled + plan.pending.len(),
@@ -993,6 +1010,108 @@ mod tests {
         )
         .unwrap();
         assert!(found.timing.source.is_authoritative());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A Gemini dialogue through the tool: the check names the requests it
+    /// would make on the Google key, and a walk with the key sends the
+    /// dialogue through the project's synth (two voices to a request) and
+    /// writes one take per line.
+    #[test]
+    fn a_gemini_dialogue_is_checked_and_voiced_through_the_tool() {
+        let root = std::env::temp_dir().join(format!("mcp-speak-gemini-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("Talk.promo");
+        std::fs::create_dir_all(&dir).unwrap();
+        let line = |id: &str, speaker: &str, voice: &str, text: &str| {
+            json!({ "id": id, "kind": "audio", "displayName": id, "addedAt": 0,
+                    "speech": { "provider": "gemini", "voiceID": voice, "speaker": speaker,
+                                "dialogue": "s1", "text": text } })
+        };
+        std::fs::write(
+            dir.join("metadata.json"),
+            json!({ "canvasWidth": 1920, "canvasHeight": 1080, "layers": [], "resources": [
+                line("l1", "Milo", "Puck", "So what is a black hole?"),
+                line("l2", "Dot", "Kore", "Gravity so strong even light cannot leave."),
+                line("l3", "Narrator", "Charon", "Meanwhile, far away."),
+            ] })
+            .to_string(),
+        )
+        .unwrap();
+        struct Stub(std::cell::Cell<usize>);
+        impl Synth for Stub {
+            fn synthesize(&self, _: &str, _: &str, _: &str) -> Result<Vec<u8>, String> {
+                panic!("a dialogue line is never asked alone")
+            }
+            fn speak_run(
+                &self,
+                request: &promo_speech::gemini::Request,
+            ) -> Result<promo_speech::gemini::Pcm, String> {
+                self.0.set(self.0.get() + 1);
+                // One second of tone per line, half a second between.
+                let rate = 24_000usize;
+                let mut samples = vec![0i16; rate / 4];
+                for _ in &request.lines {
+                    samples.extend((0..rate).map(|i| ((i as f64 * 0.06).sin() * 9000.0) as i16));
+                    samples.extend(std::iter::repeat_n(0, rate / 2));
+                }
+                Ok(promo_speech::gemini::Pcm {
+                    samples,
+                    rate: rate as u32,
+                })
+            }
+        }
+        let synth = Stub(Default::default());
+        let project = dir.to_string_lossy().to_string();
+        let blocked = speak(
+            &json!({ "project": project, "check": true }),
+            Some(&root),
+            &synth,
+            &FixedKeys(vec![]),
+            &|_| Ok(1.0),
+        )
+        .unwrap();
+        assert!(blocked.contains("no key for gemini"), "{blocked}");
+        assert!(blocked.contains("key set google"), "{blocked}");
+        let keys = FixedKeys(vec![("google".into(), "test-key".into())]);
+        let ready = speak(
+            &json!({ "project": project, "check": true }),
+            Some(&root),
+            &synth,
+            &keys,
+            &|_| Ok(1.0),
+        )
+        .unwrap();
+        assert!(
+            ready.contains("ready — would synthesize 3 with gemini"),
+            "{ready}"
+        );
+        assert!(ready.contains("gemini: 2 request(s)"), "{ready}");
+        assert_eq!(synth.0.get(), 0, "a check spends nothing");
+        let measure = |path: &Path| -> Result<f64, String> {
+            Ok((std::fs::metadata(path).map_err(|e| e.to_string())?.len() - 44) as f64 / 48_000.0)
+        };
+        let voiced = speak(
+            &json!({ "project": project }),
+            Some(&root),
+            &synth,
+            &keys,
+            &measure,
+        )
+        .unwrap();
+        assert_eq!(synth.0.get(), 2, "{voiced}");
+        assert!(
+            voiced.contains("s1: one Gemini request, 2 line(s) in 2 voice(s)"),
+            "{voiced}"
+        );
+        let doc: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("metadata.json")).unwrap())
+                .unwrap();
+        for resource in doc["resources"].as_array().unwrap() {
+            let seconds = resource["duration"].as_f64().unwrap();
+            assert!((seconds - 1.24).abs() < 0.02, "{resource}");
+            assert!(resource["filename"].as_str().unwrap().ends_with(".wav"));
+        }
         let _ = std::fs::remove_dir_all(&root);
     }
 

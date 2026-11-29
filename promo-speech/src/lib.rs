@@ -18,6 +18,7 @@ use serde_json::{json, Value};
 use std::path::Path;
 
 pub mod estimate;
+pub mod gemini;
 pub mod keys;
 #[cfg(feature = "local")]
 pub mod local;
@@ -168,6 +169,13 @@ pub trait Synth {
             ..Take::default()
         })
     }
+
+    /// One Gemini request: a run of dialogue lines in up to two voices,
+    /// answered as one take ([`gemini::Request`]).
+    fn speak_run(&self, request: &gemini::Request) -> Result<gemini::Pcm, String> {
+        let _ = request;
+        Err("this host does not voice Gemini dialogues".into())
+    }
 }
 
 /// The live providers, spending the key a [`KeyStore`] answers with.
@@ -196,6 +204,14 @@ impl<K: KeyStore> Synth for LiveSynth<K> {
             .key(provider)
             .ok_or_else(|| keys::missing_key_message(provider))?;
         synthesize_with_key_timed(provider, voice, text, &key)
+    }
+
+    fn speak_run(&self, request: &gemini::Request) -> Result<gemini::Pcm, String> {
+        let (key, _) = self
+            .keys
+            .key(gemini::PROVIDER)
+            .ok_or_else(|| keys::missing_key_message(gemini::PROVIDER))?;
+        gemini::speak(request, &key)
     }
 }
 
@@ -299,8 +315,27 @@ pub fn synthesize_with_key_timed(
             google_plain(text, &spoken, key, "MP3")
         }
         SONG_PROVIDER => song::generate(voice, text, key),
+        // One line alone (a host voicing line by line): a one-line request,
+        // its silence trimmed like a dialogue's lines.
+        gemini::PROVIDER => {
+            let request = gemini::Request {
+                model: gemini::MODEL.into(),
+                style: None,
+                lines: vec![gemini::Line {
+                    speaker: voice.into(),
+                    voice: voice.into(),
+                    text: sent,
+                }],
+            };
+            let pcm = gemini::speak(&request, key)?;
+            let cut = gemini::split(&pcm, &[1.0])?;
+            Ok(Take {
+                audio: gemini::wav(&gemini::excerpt(&pcm, &cut[0])),
+                ..Take::default()
+            })
+        }
         other => Err(format!(
-            "provider `{other}` — openai, elevenlabs, google or lyria"
+            "provider `{other}` — openai, elevenlabs, google, gemini or lyria"
         )),
     }
 }
@@ -313,7 +348,10 @@ const GOOGLE_MARKED_ENCODING: &str = "LINEAR16";
 /// marked voices (their word marks need the PCM, [`timing::google_take`]),
 /// MP3 from the others.
 pub fn take_extension(provider: &str, voice: &str) -> &'static str {
-    if is_keyless(provider) || (provider == "google" && google_supports_marks(voice)) {
+    if is_keyless(provider)
+        || provider == gemini::PROVIDER
+        || (provider == "google" && google_supports_marks(voice))
+    {
         "wav"
     } else {
         "mp3"
@@ -497,6 +535,9 @@ pub struct Plan {
     /// Scripts in a language with no voice chosen, as `(id, language)`:
     /// nothing is voiced by accident, and these are named.
     pub no_voice: Vec<(String, String)>,
+    /// How many Gemini requests the pending Gemini lines take: a dialogue's
+    /// lines share them, two voices to a request.
+    pub gemini_requests: usize,
 }
 
 impl Plan {
@@ -527,6 +568,14 @@ struct Script {
     /// under it stays there though a new take would be named otherwise
     /// (a Google take from before marked takes became WAV).
     existing: Option<String>,
+    /// The receipt of the Gemini request this line is bought in, when it
+    /// shares one with other lines ([`gemini_runs`]) — kept beside the
+    /// line's own receipt as `speech.runHash`, so a host that knows only
+    /// `renderedHash` still sees an edited line as stale, and the walk
+    /// re-voices a run when any of its lines changes.
+    run: Option<String>,
+    /// The run receipt the line was bought under (`speech.runHash`).
+    run_paid: Option<String>,
 }
 
 /// Where a take keeps its receipt and its file: the resource, or the
@@ -560,11 +609,231 @@ fn scripts(
     resource: &Value,
     languages: &[Option<String>],
     source: Option<&str>,
+    runs: &[Run],
 ) -> Vec<Script> {
     languages
         .iter()
-        .filter_map(|language| script(index, resource, language.as_deref(), source))
+        .filter_map(|language| {
+            let mut script = script(index, resource, language.as_deref(), source)?;
+            let member = (index, language.clone());
+            script.run = runs
+                .iter()
+                .find(|run| run.members.contains(&member))
+                .and_then(|run| run.receipt.clone());
+            Some(script)
+        })
         .collect()
+}
+
+/// One Gemini request a walk makes: which takes it voices, in order, what
+/// it asks, how long each line is expected to run (where the cuts go), and
+/// the receipt every line of it carries.
+struct Run {
+    members: Vec<(usize, Option<String>)>,
+    request: gemini::Request,
+    weights: Vec<f64>,
+    /// None for a lone line: its own receipt is the whole request.
+    receipt: Option<String>,
+    /// The dialogue it is part of; None for a narration on its own.
+    dialogue: Option<String>,
+}
+
+/// A take's speech field, the language's own first, else the source's —
+/// a dialogue's id, a speaker's name and the model belong to the line in
+/// every language.
+fn speech_field<'a>(resource: &'a Value, language: Option<&str>, field: &str) -> Option<&'a str> {
+    take_of(resource, language)["speech"]
+        .get(field)
+        .and_then(Value::as_str)
+        .or_else(|| resource.pointer(&format!("/speech/{field}"))?.as_str())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+}
+
+/// The Gemini requests a walk over `languages` makes. The lines of one
+/// dialogue (`speech.dialogue`, the same id), in the order the resources
+/// list them, are packed into runs of at most two speakers and
+/// [`gemini::MAX_CHARACTERS`]: a conversation between two people is one
+/// request, a third voice starts the next. A Gemini narration with no
+/// dialogue is a run of its own. The receipt covers the whole request —
+/// every line's words, speaker and voice, the style, the model — so
+/// editing one line re-voices its run, which is what keeps the run
+/// sounding like one conversation; a lone line with no style keeps the
+/// plain receipt the apps write.
+fn gemini_runs(doc: &Value, languages: &[Option<String>]) -> Vec<Run> {
+    struct Entry {
+        member: (usize, Option<String>),
+        line: gemini::Line,
+        style: Option<String>,
+        model: String,
+        dialogue: Option<String>,
+        weight: f64,
+    }
+    let resources = doc
+        .get("resources")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[]);
+    let source = source_language(doc);
+    // Grouped by (dialogue, language), in resource order.
+    let mut groups: Vec<(Option<String>, Option<String>, Vec<Entry>)> = Vec::new();
+    for (index, resource) in resources.iter().enumerate() {
+        for language in languages {
+            let Some(script) = script(index, resource, language.as_deref(), source) else {
+                continue;
+            };
+            if script.provider != gemini::PROVIDER {
+                continue;
+            }
+            let lang = language.as_deref();
+            let dialogue = speech_field(resource, lang, "dialogue").map(str::to_string);
+            let speaker = speech_field(resource, lang, "speaker")
+                .map(gemini::label)
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| script.voice.clone());
+            let spoken_in = lang
+                .map(str::to_string)
+                .or_else(|| source.map(str::to_string))
+                .or_else(|| estimate::voice_language(&script.voice));
+            let entry = Entry {
+                member: (index, language.clone()),
+                weight: estimate::estimate(&script.words, spoken_in.as_deref(), 1.0).seconds,
+                line: gemini::Line {
+                    speaker,
+                    voice: script.voice.clone(),
+                    text: marking_stress(&script.words),
+                },
+                style: speech_field(resource, lang, "style").map(str::to_string),
+                model: speech_field(resource, lang, "model")
+                    .unwrap_or(gemini::MODEL)
+                    .to_string(),
+                dialogue: dialogue.clone(),
+            };
+            match dialogue.as_ref().and_then(|d| {
+                groups
+                    .iter_mut()
+                    .find(|(g, l, _)| g.as_ref() == Some(d) && l == language)
+            }) {
+                Some((_, _, entries)) => entries.push(entry),
+                None => groups.push((dialogue, language.clone(), vec![entry])),
+            }
+        }
+    }
+    let mut runs = Vec::new();
+    for (_, _, entries) in groups {
+        let mut current: Vec<Entry> = Vec::new();
+        let close = |current: &mut Vec<Entry>, runs: &mut Vec<Run>| {
+            if current.is_empty() {
+                return;
+            }
+            let entries = std::mem::take(current);
+            let mut styles: Vec<String> = Vec::new();
+            for e in &entries {
+                if let Some(s) = &e.style {
+                    if !styles.contains(s) {
+                        styles.push(s.clone());
+                    }
+                }
+            }
+            let request = gemini::Request {
+                model: entries[0].model.clone(),
+                style: (!styles.is_empty()).then(|| styles.join("; ")),
+                lines: entries.iter().map(|e| e.line.clone()).collect(),
+            };
+            let lone = entries.len() == 1
+                && entries[0].dialogue.is_none()
+                && request.style.is_none()
+                && request.model == gemini::MODEL;
+            let receipt = if lone {
+                None
+            } else {
+                let voices: Vec<String> = request
+                    .speakers()
+                    .iter()
+                    .map(|(speaker, voice)| format!("{speaker}={voice}"))
+                    .collect();
+                Some(fingerprint(
+                    gemini::PROVIDER,
+                    &format!("{}|{}", request.model, voices.join(",")),
+                    &request.prompt(),
+                ))
+            };
+            runs.push(Run {
+                members: entries.iter().map(|e| e.member.clone()).collect(),
+                weights: entries.iter().map(|e| e.weight).collect(),
+                dialogue: entries[0].dialogue.clone(),
+                request,
+                receipt,
+            });
+        };
+        for entry in entries {
+            let mut speakers: Vec<&str> = current.iter().map(|e| e.line.speaker.as_str()).collect();
+            speakers.dedup();
+            let mut distinct: Vec<&str> = Vec::new();
+            for s in speakers {
+                if !distinct.contains(&s) {
+                    distinct.push(s);
+                }
+            }
+            let new_speaker = !distinct.contains(&entry.line.speaker.as_str());
+            let characters: usize = current.iter().map(|e| e.line.text.chars().count()).sum();
+            let full = (new_speaker && distinct.len() >= gemini::MAX_SPEAKERS)
+                || characters + entry.line.text.chars().count() > gemini::MAX_CHARACTERS
+                || current.first().is_some_and(|f| f.model != entry.model);
+            if full {
+                close(&mut current, &mut runs);
+            }
+            current.push(entry);
+        }
+        close(&mut current, &mut runs);
+    }
+    runs
+}
+
+/// Voices one run and cuts it into its lines: the WAV of each, in order,
+/// with a note when its cut was unsure. A take that cannot be cut — the
+/// lines ran together — is asked again line by line, and says so.
+/// A take a walk owes: a resource and the language (None: the source).
+type Member = (usize, Option<String>);
+
+/// One line cut from a run: its WAV, and a note when its cut was unsure.
+type VoicedLine = (Vec<u8>, Option<String>);
+
+fn voice_run(synth: &dyn Synth, run: &Run) -> Result<Vec<VoicedLine>, String> {
+    let pcm = synth.speak_run(&run.request)?;
+    match gemini::split(&pcm, &run.weights) {
+        Ok(cuts) => Ok(cuts
+            .iter()
+            .map(|cut| {
+                let note = (!cut.sure).then(|| {
+                    "the pause before this line was short or far from where the script put it — \
+                     listen to its start"
+                        .to_string()
+                });
+                (gemini::wav(&gemini::excerpt(&pcm, cut)), note)
+            })
+            .collect()),
+        Err(why) if run.request.lines.len() > 1 => {
+            let mut lines = Vec::new();
+            for line in &run.request.lines {
+                let alone = gemini::Request {
+                    model: run.request.model.clone(),
+                    style: run.request.style.clone(),
+                    lines: vec![line.clone()],
+                };
+                let pcm = synth.speak_run(&alone)?;
+                let cut = gemini::split(&pcm, &[1.0])?;
+                lines.push((
+                    gemini::wav(&gemini::excerpt(&pcm, &cut[0])),
+                    Some(format!(
+                        "voiced alone: the dialogue's take could not be cut ({why})"
+                    )),
+                ));
+            }
+            Ok(lines)
+        }
+        Err(why) => Err(why),
+    }
 }
 
 /// The language the project's own text is in, when it says.
@@ -637,6 +906,8 @@ fn script(
         LOCAL_DEFAULT_VOICE
     } else if is_song(&provider) {
         SONG_MODEL
+    } else if provider == gemini::PROVIDER {
+        gemini::DEFAULT_VOICE
     } else {
         "alloy"
     };
@@ -691,6 +962,11 @@ fn script(
             .map(str::to_string),
         filename,
         existing,
+        run: None,
+        run_paid: speech
+            .get("runHash")
+            .and_then(Value::as_str)
+            .map(str::to_string),
     })
 }
 
@@ -739,13 +1015,19 @@ pub fn receipt_in(provider: &str, voice: &str, text: &str, resources_dir: &Path)
     fingerprint(provider, voice, text)
 }
 
+/// Whether the take's receipts hold: its own, and its run's when it is
+/// bought in one.
+fn receipts_hold(script: &Script, resources_dir: &Path) -> bool {
+    script.receipt.as_deref() == Some(receipt(script, resources_dir).as_str())
+        && (script.run.is_none() || script.run == script.run_paid)
+}
+
 fn is_settled(
     script: &Script,
     resources_dir: &Path,
     measure: &dyn Fn(&Path) -> Result<f64, String>,
 ) -> Option<f64> {
-    let print = receipt(script, resources_dir);
-    if script.receipt.as_deref() != Some(print.as_str()) {
+    if !receipts_hold(script, resources_dir) {
         return None;
     }
     // Under the name a new take would get, else the one it has.
@@ -841,6 +1123,8 @@ pub fn plan_languages(
     measure: &dyn Fn(&Path) -> Result<f64, String>,
     languages: &[Option<String>],
 ) -> Plan {
+    let runs = gemini_runs(doc, languages);
+    let mut asked: Vec<usize> = Vec::new();
     let mut settled = 0;
     let mut pending = Vec::new();
     let mut unvoiced = Vec::new();
@@ -857,10 +1141,16 @@ pub fn plan_languages(
                 unvoiced.push((id, code.clone()));
             }
         }
-        for script in scripts(index, resource, languages, source_language(doc)) {
+        for script in scripts(index, resource, languages, source_language(doc), &runs) {
             if is_settled(&script, resources_dir, measure).is_some() {
                 settled += 1;
             } else {
+                let member = (index, script.language.clone());
+                if let Some(run) = runs.iter().position(|run| run.members.contains(&member)) {
+                    if !asked.contains(&run) {
+                        asked.push(run);
+                    }
+                }
                 // A song is billed by the song, not its words.
                 let characters = if is_song(&script.provider) {
                     0
@@ -881,6 +1171,7 @@ pub fn plan_languages(
         settled,
         pending,
         no_voice: unvoiced,
+        gemini_requests: asked.len(),
     }
 }
 
@@ -895,6 +1186,7 @@ fn take_of<'a>(resource: &'a Value, language: Option<&str>) -> &'a Value {
 /// words, the voice, and the file it goes in. The rule that names a take's
 /// file and refuses to voice a language by accident stays here.
 pub fn takes_json(doc: &Value, resources_dir: &Path, languages: &[Option<String>]) -> Value {
+    let runs = gemini_runs(doc, languages);
     let mut rows = Vec::new();
     for (index, resource) in doc
         .get("resources")
@@ -929,10 +1221,10 @@ pub fn takes_json(doc: &Value, resources_dir: &Path, languages: &[Option<String>
                 }));
             }
         }
-        for script in scripts(index, resource, languages, source_language(doc)) {
+        for script in scripts(index, resource, languages, source_language(doc), &runs) {
             // A settled take stays under the name it has, though a new one
             // would be named otherwise.
-            let holds = script.receipt.as_deref() == Some(receipt(&script, resources_dir).as_str());
+            let holds = receipts_hold(&script, resources_dir);
             let found = [Some(script.filename.as_str()), script.existing.as_deref()]
                 .into_iter()
                 .flatten()
@@ -1059,6 +1351,9 @@ pub fn settle_languages(
         .unwrap_or(0);
     let mut report: Vec<String> = Vec::new();
     let mut spent = 0usize;
+    // Lines a Gemini request answered that the walk has not written yet.
+    let mut voiced: std::collections::HashMap<Member, VoicedLine> = Default::default();
+    let runs = gemini_runs(doc, languages);
     let takes: Vec<(usize, Script)> = (0..count)
         .flat_map(|index| {
             scripts(
@@ -1066,6 +1361,7 @@ pub fn settle_languages(
                 &doc["resources"][index],
                 languages,
                 source_language(doc),
+                &runs,
             )
             .into_iter()
             .map(move |script| (index, script))
@@ -1092,7 +1388,35 @@ pub fn settle_languages(
         }
         let destination = resources_dir.join(&script.filename);
         let print = receipt(&script, resources_dir);
-        let take = synth.synthesize_timed(&script.provider, &script.voice, &script.words)?;
+        let take = if script.provider == gemini::PROVIDER {
+            let member = (index, language.clone());
+            if !voiced.contains_key(&member) {
+                let run = runs
+                    .iter()
+                    .find(|run| run.members.contains(&member))
+                    .ok_or_else(|| format!("{id}: no Gemini request holds this line"))?;
+                let lines = voice_run(synth, run).map_err(|e| format!("{id}: {e}"))?;
+                if run.members.len() > 1 || run.dialogue.is_some() {
+                    report.push(format!(
+                        "{}: one Gemini request, {} line(s) in {} voice(s)",
+                        run.dialogue.as_deref().unwrap_or(&id),
+                        run.members.len(),
+                        run.request.speakers().len()
+                    ));
+                }
+                voiced.extend(run.members.iter().cloned().zip(lines));
+            }
+            let (audio, note) = voiced
+                .remove(&member)
+                .ok_or_else(|| format!("{id}: the Gemini take has no line for it"))?;
+            Take {
+                audio,
+                note,
+                ..Take::default()
+            }
+        } else {
+            synth.synthesize_timed(&script.provider, &script.voice, &script.words)?
+        };
         let audio = take.audio;
         let sung = take.sung.clone().filter(|s| !s.trim().is_empty());
         // The bytes this take replaces — under its own name, or a stand-in
@@ -1154,6 +1478,14 @@ pub fn settle_languages(
                 object.remove("trimKeyframes");
             }
             take["speech"]["renderedHash"] = json!(print);
+            match &script.run {
+                Some(run) => take["speech"]["runHash"] = json!(run),
+                None => {
+                    if let Some(speech) = take["speech"].as_object_mut() {
+                        speech.remove("runHash");
+                    }
+                }
+            }
             take["speech"]["provider"] = json!(script.provider);
             take["speech"]["voiceID"] = json!(script.voice);
             // A real take: whatever stood in for it is gone.
@@ -1209,6 +1541,7 @@ pub fn placehold_languages(
         .map(Vec::len)
         .unwrap_or(0);
     let mut report = Vec::new();
+    let runs = gemini_runs(doc, languages);
     let takes: Vec<(usize, Script)> = (0..count)
         .flat_map(|index| {
             scripts(
@@ -1216,6 +1549,7 @@ pub fn placehold_languages(
                 &doc["resources"][index],
                 languages,
                 source_language(doc),
+                &runs,
             )
             .into_iter()
             .map(move |script| (index, script))
@@ -1226,9 +1560,8 @@ pub fn placehold_languages(
             continue;
         }
         let label = take_label(&script.id, script.language.as_deref());
-        let print = receipt(&script, resources_dir);
         let destination = resources_dir.join(&script.filename);
-        if script.receipt.as_deref() == Some(print.as_str()) && destination.exists() {
+        if receipts_hold(&script, resources_dir) && destination.exists() {
             continue;
         }
         // A stand-in is estimated from words spoken; a song's length is
@@ -1278,6 +1611,7 @@ pub fn placehold_languages(
             take["speech"]["placeholder"] = json!(true);
             if let Some(speech) = take["speech"].as_object_mut() {
                 speech.remove("renderedHash");
+                speech.remove("runHash");
             }
         }
         let how = if calibration == 1.0 {
@@ -1428,6 +1762,130 @@ mod tests {
         assert_eq!(google_model("Achernar@de-DE"), Some("gemini-2.5-flash-tts"));
         assert_eq!(google_model("en-US-Neural2-A"), None);
         assert_eq!(google_model("cmn-CN-Standard-A"), None);
+    }
+
+    /// Stubs Gemini: each request answers a take of tone words, one burst per
+    /// word of each line, half a second between turns; every request is kept.
+    struct Gemini(std::cell::RefCell<Vec<gemini::Request>>);
+    impl Synth for Gemini {
+        fn synthesize(&self, _: &str, _: &str, _: &str) -> Result<Vec<u8>, String> {
+            Err("not a Gemini line".into())
+        }
+        fn speak_run(&self, request: &gemini::Request) -> Result<gemini::Pcm, String> {
+            self.0.borrow_mut().push(request.clone());
+            let words: Vec<usize> = request
+                .lines
+                .iter()
+                .map(|l| l.text.split_whitespace().count())
+                .collect();
+            Ok(gemini::tests::spoken(&words, 0.5).0)
+        }
+    }
+
+    fn wav_seconds(path: &Path) -> Result<f64, String> {
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let rate = u32::from_le_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]) as f64;
+        Ok((bytes.len() - 44) as f64 / 2.0 / rate)
+    }
+
+    fn dialogue_doc() -> Value {
+        let line = |id: &str, speaker: &str, voice: &str, text: &str| {
+            json!({ "id": id, "kind": "audio", "speech": { "text": text, "provider": "gemini",
+                    "voiceID": voice, "speaker": speaker, "dialogue": "scene1" } })
+        };
+        json!({ "resources": [
+            line("l1", "Milo", "Puck", "So what is a black hole anyway?"),
+            line("l2", "Dot", "Kore", "Gravity so strong that even light cannot leave it."),
+            line("l3", "Milo", "Puck", "Whoa."),
+            line("l4", "Narrator", "Charon", "Meanwhile, at the edge of the galaxy."),
+            { "id": "solo", "kind": "audio", "speech": { "text": "One more thing.",
+              "provider": "gemini", "voiceID": "Charon" } },
+        ] })
+    }
+
+    /// A dialogue is asked in as few requests as two voices each allow, each
+    /// line is cut back out into a take of its own, and a run is bought once:
+    /// the second walk reuses everything, and editing one line re-voices its
+    /// run alone.
+    #[test]
+    fn a_dialogue_is_one_request_per_two_voices_and_one_take_per_line() {
+        let dir = std::env::temp_dir().join(format!("promo-speech-gemini-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut doc = dialogue_doc();
+        let synth = Gemini(Default::default());
+        let report = settle(&mut doc, &dir, &synth, &wav_seconds, &mut |_| Ok(())).unwrap();
+        let asked = synth.0.borrow().clone();
+        assert_eq!(asked.len(), 3, "{report:?}");
+        assert_eq!(asked[0].speakers(), vec![("Milo", "Puck"), ("Dot", "Kore")]);
+        assert_eq!(asked[0].lines.len(), 3);
+        assert_eq!(asked[1].speakers(), vec![("Narrator", "Charon")]);
+        assert_eq!(asked[2].lines[0].text, "One more thing.");
+        assert!(
+            report
+                .iter()
+                .any(|l| l == "scene1: one Gemini request, 3 line(s) in 2 voice(s)"),
+            "{report:?}"
+        );
+        // Each line its own take, as long as its own words plus the pads.
+        for (id, words) in [("l1", 7), ("l2", 9), ("l3", 1), ("l4", 7)] {
+            let resource = doc["resources"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["id"] == id)
+                .unwrap();
+            assert_eq!(resource["filename"], format!("narration-{id}.wav"));
+            let seconds = resource["duration"].as_f64().unwrap();
+            let expected = words as f64 * 0.28
+                + (words - 1) as f64 * 0.05
+                + ((words - 1) / 4) as f64 * 0.09
+                + 0.24;
+            assert!(
+                (seconds - expected).abs() < 0.03,
+                "{id}: {seconds} vs {expected}"
+            );
+        }
+        // Each line's own receipt is the plain one every host computes; the
+        // request it was bought in is the run's, shared by the run.
+        let run = |doc: &Value, i: usize| doc["resources"][i]["speech"]["runHash"].clone();
+        assert_eq!(
+            doc["resources"][1]["speech"]["renderedHash"],
+            json!(fingerprint(
+                "gemini",
+                "Kore",
+                "Gravity so strong that even light cannot leave it."
+            ))
+        );
+        assert!(run(&doc, 0).is_string());
+        assert_eq!(run(&doc, 0), run(&doc, 1));
+        assert_eq!(run(&doc, 0), run(&doc, 2));
+        assert_ne!(run(&doc, 0), run(&doc, 3));
+        // A lone line has no run.
+        assert_eq!(run(&doc, 4), Value::Null);
+        assert_eq!(
+            doc["resources"][4]["speech"]["renderedHash"],
+            json!(fingerprint("gemini", "Charon", "One more thing."))
+        );
+
+        synth.0.borrow_mut().clear();
+        let again = settle(&mut doc, &dir, &synth, &wav_seconds, &mut |_| Ok(())).unwrap();
+        assert!(synth.0.borrow().is_empty(), "{again:?}");
+        assert!(plan(&doc, &dir, &wav_seconds).pending.is_empty());
+
+        doc["resources"][1]["speech"]["text"] = json!("Gravity so strong that light stays.");
+        let p = plan(&doc, &dir, &wav_seconds);
+        assert_eq!(
+            p.pending.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(),
+            ["l1", "l2", "l3"]
+        );
+        assert_eq!(p.gemini_requests, 1);
+        settle(&mut doc, &dir, &synth, &wav_seconds, &mut |_| Ok(())).unwrap();
+        assert_eq!(synth.0.borrow().len(), 1);
+        assert_eq!(
+            synth.0.borrow()[0].lines[1].text,
+            "Gravity so strong that light stays."
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Stubs a provider: each voice answers its own bytes, and every call is

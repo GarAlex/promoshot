@@ -1387,6 +1387,44 @@ A reveal can arrive on a narration's words instead of at its own pace —
         "voiceID": "lyria-3.5", "style": "upbeat synth-pop, 118 BPM",
         "seconds": 45 }
 
+## Dialogue — gemini, dialogue, conversation, two voices, speakers, lines, sub-takes, one request
+
+`"provider": "gemini"` speaks through the Gemini API on the Google key (the
+same key as Lyria). Its voices are a fixed list — Kore, Puck, Charon,
+Zephyr, Fenrir, Leda, Aoede, Achernar, Sulafat and more (`promo_voices
+{"provider": "gemini"}`, no key needed). Any language.
+
+A DIALOGUE is each line an ordinary narration resource whose `speech`
+names the same `dialogue`, in the order the resources list them:
+
+    { "id": "l1", "kind": "audio", "speech": { "provider": "gemini",
+      "voiceID": "Puck", "speaker": "Milo", "dialogue": "scene1",
+      "text": "So what's a black hole?" } }
+    { "id": "l2", "kind": "audio", "speech": { "provider": "gemini",
+      "voiceID": "Kore", "speaker": "Dot", "dialogue": "scene1",
+      "style": "warm, brisk", "text": "Gravity so strong even light can't leave." } }
+
+promo_speak asks a dialogue's lines in as few requests as Gemini allows —
+up to two speakers each, so a conversation between two people is ONE
+request and answers sound like answers — then cuts the take at the pauses
+between turns into one file per line. Each line is then a take like any
+other: a layer plays it by `resourceID`, `durationRule` fitContent plays it
+out, `after` and `during: {"layers": […]}` lay the scene out, captions and
+word positions sync to it. Nothing to split or import.
+
+- Any number of speakers: a third voice starts the next request.
+- `speaker` is the name the transcript uses (default the voice); `style`
+  directs the whole request (all the styles of its lines, joined);
+  `model` names another Gemini TTS model.
+- Editing one line re-voices its request — the lines that were spoken
+  together are spoken together again. `runHash`, written with each line,
+  is that request's receipt; do not set it.
+- A cut promo is unsure of is named in the promo_speak report: listen to
+  that line's start. A take that cannot be cut is asked again line by
+  line, and the report says so.
+- Gemini returns no word times: lines are aligned like OpenAI takes.
+- A Gemini narration with no `dialogue` is one request of its own.
+
 ## Languages — languages, localized, localization, translation, translate, language
 
 A project can exist in several languages. The list is on the project;

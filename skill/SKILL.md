@@ -245,6 +245,10 @@ from an argument), else — where there is no keyring, a container — from
 a secrets file (`/run/secrets/OPENAI_API_KEY`, or the path in
 `OPENAI_API_KEY_FILE`; likewise ELEVENLABS and GOOGLE), never from an
 environment variable; in the app from the person's Keychain. No tool takes a key and none ever shows one.
+A conversation is `"provider": "gemini"` lines sharing a `speech.dialogue`
+id (each its own resource, `speaker` naming who says it): promo asks it two
+voices to a request and cuts one take per line — never split a take or
+import its words yourself (`promo_schema_full {"topics": ["dialogue"]}`).
 Before planning a narrated piece, ask `promo_speak {"check": true}`
 (with or without a project): it spends nothing and says, per provider,
 whether a key is present and what a real call would synthesize —

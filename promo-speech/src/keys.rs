@@ -32,7 +32,7 @@ pub const PROVIDERS: [&str; 3] = ["openai", "elevenlabs", "google"];
 /// on the person's Google key (the Gemini API in the same Google Cloud
 /// project as the voices).
 pub fn account(provider: &str) -> &str {
-    if crate::is_song(provider) {
+    if crate::is_song(provider) || provider == crate::gemini::PROVIDER {
         "google"
     } else {
         provider

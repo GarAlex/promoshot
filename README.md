@@ -51,7 +51,7 @@ Consumer apps: [promoshot.app](https://promoshot.app) · [App Store](https://app
 | `promo-media` | Decoder/encoder trait registry; ffmpeg-subprocess backend + conformance suite |
 | `promo-editor` | The document's edit vocabulary: commands with undo, the wizard's arrangement, theme rules — what `promo_apply` and `promo_slideshow` are built on |
 | `promo-author` | Shared MCP/CLI authoring contract: tool descriptors, scaffolds (`init`, `upsert-layer`, `upsert-keyframe`), `explain`, `diff` |
-| `promo-speech` | Narration providers (OpenAI, ElevenLabs, Google, keyless `local`), OS keyring, receipts, word timing and stress spellings |
+| `promo-speech` | Narration providers (OpenAI, ElevenLabs, Google, Gemini dialogues, keyless `local`), OS keyring, receipts, word timing and stress spellings |
 | `promo-midi` | MIDI sequencing, General MIDI SoundFont rendering, and generated-layer contracts |
 | `promo-music` | Native on-device music-layer generation (ACE-Step 1.5 lego via candle) and model store |
 | `promo-svg` | Vector SVG import, text-to-outlines, node animation, and lossless drawing conversion |
@@ -372,7 +372,14 @@ promoshot-mcp key remove openai
 ```
 
 Providers: `openai`, `elevenlabs`, `google`. The key is read from stdin so
-it lands in no shell history, no config file and no argument list.
+it lands in no shell history, no config file and no argument list. The
+Google key also voices `gemini` narration and `lyria` songs, through the
+Gemini API (no Cloud TTS setup).
+
+**Dialogues.** Lines with `"provider": "gemini"` and the same
+`speech.dialogue` are voiced together: up to two speakers per request, so a
+two-person conversation is one request that sounds like one, cut back into
+one take per line at the pauses. `promo schema --full` → Dialogue.
 
 Where there is no keyring — the Docker image, a CI runner — the key is
 read from a **secrets file**, the way Docker, Kubernetes and CI systems

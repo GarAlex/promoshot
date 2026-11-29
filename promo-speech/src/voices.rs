@@ -38,7 +38,7 @@ impl Voice {
 ///
 /// The local roster is the installed packages on this machine: no key.
 pub fn roster_needs_key(provider: &str) -> bool {
-    provider != "openai" && !crate::is_keyless(provider)
+    provider != "openai" && provider != crate::gemini::PROVIDER && !crate::is_keyless(provider)
 }
 
 /// OpenAI's fixed roster (no listing endpoint).
@@ -69,6 +69,7 @@ pub fn openai_roster() -> Vec<Voice> {
 pub fn voices_with_key(provider: &str, key: &str) -> Result<Vec<Voice>, String> {
     match provider {
         "openai" => Ok(openai_roster()),
+        crate::gemini::PROVIDER => Ok(crate::gemini::roster()),
         #[cfg(feature = "local")]
         crate::LOCAL => Ok(crate::local::roster()),
         #[cfg(not(feature = "local"))]
@@ -99,7 +100,9 @@ pub fn voices_with_key(provider: &str, key: &str) -> Result<Vec<Voice>, String> 
             )?;
             Ok(google_voices(&answer))
         }
-        other => Err(format!("provider `{other}` — openai, elevenlabs or google")),
+        other => Err(format!(
+            "provider `{other}` — openai, elevenlabs, google or gemini"
+        )),
     }
 }
 
