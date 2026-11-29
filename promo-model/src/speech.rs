@@ -914,15 +914,20 @@ pub fn stamped_lines(sung: &str) -> Vec<(f64, String)> {
 }
 
 /// A take's stamped lines, when a song provider stamped them
-/// ([`stamped_lines`] of `speech.sung`).
+/// ([`stamped_lines`] of `speech.sung`, on a song provider's take or on a
+/// take with no provider that carries one).
 pub fn take_lines(resource: &crate::ProjectResource) -> Vec<(f64, String)> {
     let speech = resource.extra.get("speech");
     let song = speech
         .and_then(|s| s.get("provider"))
         .and_then(Value::as_str)
         .is_some_and(is_song);
+    // A bought song's text part, or one copied onto an imported take
+    // with no provider at all (issue #32: an already-bought mp3); a take
+    // another provider voiced does not sing.
+    let provider_set = speech.and_then(|s| s.get("provider")).is_some();
     match speech.and_then(|s| s.get("sung")).and_then(Value::as_str) {
-        Some(sung) if song => stamped_lines(sung),
+        Some(sung) if song || !provider_set => stamped_lines(sung),
         _ => Vec::new(),
     }
 }

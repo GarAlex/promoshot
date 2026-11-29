@@ -859,8 +859,9 @@ fn story(rest: &[String]) -> Result<String, String> {
     let scenes = scenes.ok_or(usage)?;
     let text =
         std::fs::read_to_string(&scenes).map_err(|e| format!("{}: {e}", scenes.display()))?;
-    let spec: promo_author::story::StorySpec =
-        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", scenes.display()))?;
+    let cut = promo_author::story::Cut::parse(&cut)?;
+    let spec =
+        promo_author::story::parse(&text, cut).map_err(|e| format!("{}: {e}", scenes.display()))?;
     let theme: promo_author::story::Theme = match theme {
         Some(path) => serde_json::from_str(
             &std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?,
@@ -869,14 +870,7 @@ fn story(rest: &[String]) -> Result<String, String> {
         None => Default::default(),
     };
     let base = scenes.parent().map(Path::to_path_buf).unwrap_or_default();
-    promo_author::story::build(
-        &spec,
-        &base,
-        Path::new(out),
-        promo_author::story::Cut::parse(&cut)?,
-        &theme,
-        &host_probe,
-    )
+    promo_author::story::build(&spec, &base, Path::new(out), cut, &theme, &host_probe)
 }
 
 /// `promo sticker list` and `promo sticker add <project> <name> [--id <id>]

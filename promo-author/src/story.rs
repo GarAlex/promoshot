@@ -8,7 +8,13 @@
 //! scene `during` its own lines, every pop and move at a word. No seconds
 //! are written that a new take would leave wrong, so editing the result
 //! by hand is editing a project, not a generated artefact.
+//!
+//! One file, both cuts: any object in the spec may carry `"tall": {…}`
+//! (or `"wide": {…}`), whose fields replace its own in that cut — a scene's
+//! picture, its lines, its camera; the title card's place; the hook's
+//! words.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -33,36 +39,74 @@ pub struct StorySpec {
     pub reel: Option<Vec<u32>>,
     #[serde(default)]
     pub end: Option<Card>,
+    /// Every line's playback speed, pitch kept (a line's own wins).
+    #[serde(default)]
+    pub voice_speed: Option<f64>,
+    /// Music under the whole show, ducked under every line.
+    #[serde(default)]
+    pub bed: Option<Bed>,
 }
 
+/// The title or end card: words on an index card, at `pos` (a corner name,
+/// default C) over its own picture `img` when it has one.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Card {
     pub text: String,
     #[serde(default)]
     pub sub: Option<String>,
+    #[serde(default)]
+    pub img: Option<String>,
+    #[serde(default)]
+    pub pos: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Song {
     pub file: String,
+    /// The stretch of the file to play, seconds (one file can be both the
+    /// hook and the song).
+    #[serde(default)]
+    pub trim_start: Option<f64>,
+    #[serde(default)]
+    pub trim_end: Option<f64>,
     /// The hook's words.
     #[serde(default)]
     pub lyric: Option<String>,
     /// The song's lines, in order.
     #[serde(default)]
     pub lines: Vec<String>,
+    /// What the song provider says it sang (Lyria's text part, `[2.1:]`
+    /// line stamps and all), or the path of a file holding it: its stamps
+    /// time the lines (issue #32).
+    #[serde(default)]
+    pub sung: Option<String>,
     /// Pictures shown over the song, one after another across its lines.
     #[serde(default)]
     pub stills: Vec<String>,
+    /// Pops on the song's words.
+    #[serde(default)]
+    pub pops: Vec<Pop>,
+    /// A `pulse` generator for every still (the format's own block).
+    #[serde(default)]
+    pub pulse: Option<Value>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Bed {
+    pub file: String,
+    /// 0–1, the format's squared taper (0.35 ≈ −18 dB).
+    #[serde(default)]
+    pub volume: Option<f64>,
+    /// How far a line ducks it, dB (default −10).
+    #[serde(default)]
+    pub duck: Option<f64>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Scene {
     pub n: u32,
     pub img: String,
-    #[serde(default)]
-    pub tall: Option<Tall>,
     pub lines: Vec<Line>,
     #[serde(default)]
     pub cam: Vec<Cam>,
@@ -73,15 +117,12 @@ pub struct Scene {
 }
 
 #[derive(Debug, Clone, Deserialize)]
-pub struct Tall {
-    pub img: String,
-}
-
-#[derive(Debug, Clone, Deserialize)]
 pub struct Line {
     pub id: String,
     pub file: String,
     pub text: String,
+    #[serde(default)]
+    pub speed: Option<f64>,
 }
 
 /// The camera: `from` is where it starts, `[centre x, centre y, height]`
@@ -100,9 +141,9 @@ pub struct Cam {
 }
 
 /// Something that pops in on the word `at`: a `tag` (the default when there
-/// is text), a `card`, or a `sticker` by name (`"brain"`, or `"heart
-/// accent=B0522F"`), at a corner `pos` (TL, T, TR, L, C, R, BL, B, BR) or
-/// `on` a point of the scene's picture.
+/// is text), a `card`, a `shout` (big bare words), or a `sticker` by name
+/// (`"brain"`, or `"heart accent=B0522F"`), at a corner `pos` or `on` a
+/// point of the scene's picture; `sfx` a sound played with it.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Pop {
     pub at: String,
@@ -120,6 +161,8 @@ pub struct Pop {
     pub on: Option<[f64; 2]>,
     #[serde(default)]
     pub hold: Option<f64>,
+    #[serde(default)]
+    pub sfx: Option<String>,
 }
 
 /// Particles from the word `at`: `recipe` a preset (stars, dust, embers…).
@@ -183,7 +226,7 @@ impl Default for Theme {
 pub enum Cut {
     /// 1920×1080.
     Wide,
-    /// 1080×1920, the scenes `reel` names and their `tall` pictures.
+    /// 1080×1920, the scenes `reel` names, every `tall` override applied.
     Tall,
 }
 
@@ -201,6 +244,51 @@ impl Cut {
             Cut::Tall => (1080.0, 1920.0),
         }
     }
+    fn key(self) -> &'static str {
+        match self {
+            Cut::Wide => "wide",
+            Cut::Tall => "tall",
+        }
+    }
+}
+
+/// The spec as one cut sees it: every object's `tall` (or `wide`) fields
+/// laid over its own, the other cut's dropped. A scene's `"tall": {"img":
+/// "v01", "lines": […]}` is that scene in the reel.
+pub fn for_cut(mut spec: Value, cut: Cut) -> Value {
+    fn walk(v: &mut Value, mine: &str, other: &str) {
+        match v {
+            Value::Object(map) => {
+                map.remove(other);
+                if let Some(Value::Object(over)) = map.remove(mine) {
+                    for (k, val) in over {
+                        map.insert(k, val);
+                    }
+                }
+                for child in map.values_mut() {
+                    walk(child, mine, other);
+                }
+            }
+            Value::Array(items) => {
+                for item in items {
+                    walk(item, mine, other);
+                }
+            }
+            _ => {}
+        }
+    }
+    let other = match cut {
+        Cut::Wide => "tall",
+        Cut::Tall => "wide",
+    };
+    walk(&mut spec, cut.key(), other);
+    spec
+}
+
+/// The spec as `cut` sees it, from its JSON text.
+pub fn parse(text: &str, cut: Cut) -> Result<StorySpec, String> {
+    let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    serde_json::from_value(for_cut(value, cut)).map_err(|e| e.to_string())
 }
 
 /// A file the spec names, relative to the spec's folder; an image may be
@@ -211,16 +299,6 @@ fn find(base: &Path, name: &str, image: bool, tall: bool) -> Result<PathBuf, Str
     if direct.is_file() {
         return Ok(direct);
     }
-    find_stem(base, name, image, tall, &direct)
-}
-
-fn find_stem(
-    base: &Path,
-    name: &str,
-    image: bool,
-    tall: bool,
-    direct: &Path,
-) -> Result<PathBuf, String> {
     if image && Path::new(name).extension().is_none() {
         let dirs: Vec<PathBuf> = if tall {
             vec![base.join("img_v"), base.join("img"), base.to_path_buf()]
@@ -239,27 +317,33 @@ fn find_stem(
     Err(format!("{}: not found", direct.display()))
 }
 
-/// Which line of `scene` says `word` first, and the word as it is said.
-fn line_saying<'a>(scene: &'a Scene, word: &str) -> Result<&'a Line, String> {
-    let bare = |w: &str| {
-        w.trim_matches(|c: char| !c.is_alphanumeric())
-            .to_lowercase()
-    };
-    let wanted = bare(word);
-    scene
-        .lines
-        .iter()
-        .find(|line| line.text.split_whitespace().any(|w| bare(w) == wanted))
-        .ok_or_else(|| format!("scene {}: no line says \"{word}\"", scene.n))
+/// The words a pop or a move may land on: the takes that say them, each by
+/// the layer that plays it.
+struct Words {
+    takes: Vec<(String, String)>,
+    what: String,
 }
 
-fn at_word(scene: &Scene, word: &str, offset: f64) -> Result<Value, String> {
-    let line = line_saying(scene, word)?;
-    let mut position = json!({ "word": word, "of": format!("vo-{}", line.id) });
-    if offset != 0.0 {
-        position["offset"] = json!(offset);
+impl Words {
+    fn bare(w: &str) -> String {
+        w.trim_matches(|c: char| !c.is_alphanumeric())
+            .to_lowercase()
     }
-    Ok(position)
+
+    /// The first take that says `word`, as a speech position.
+    fn at(&self, word: &str, offset: f64) -> Result<Value, String> {
+        let wanted = Words::bare(word);
+        let (layer, _) = self
+            .takes
+            .iter()
+            .find(|(_, text)| text.split_whitespace().any(|w| Words::bare(w) == wanted))
+            .ok_or_else(|| format!("{}: no line says \"{word}\"", self.what))?;
+        let mut position = json!({ "word": word, "of": layer });
+        if offset != 0.0 {
+            position["offset"] = json!(offset);
+        }
+        Ok(position)
+    }
 }
 
 /// `[centre x, centre y, height]` of a picture of `image` aspect, as the
@@ -277,19 +361,65 @@ pub fn window(view: [f64; 3], image: f64, canvas: f64) -> [f64; 4] {
     [r(x), r(y), r(w), r(h)]
 }
 
-/// The anchor and inward offset of a corner name.
+/// The anchor and inward offset of a corner name: TL, T (TC), TR, L (ML),
+/// C, R (MR), BL, B (BC), BR.
 fn corner(pos: Option<&str>, margin: f64) -> (&'static str, [f64; 2]) {
-    match pos.unwrap_or("TL") {
+    match pos.unwrap_or("C").to_uppercase().as_str() {
         "TL" => ("topLeft", [margin, margin]),
-        "T" => ("top", [0.0, margin]),
+        "T" | "TC" => ("top", [0.0, margin]),
         "TR" => ("topRight", [-margin, margin]),
-        "L" => ("left", [margin, 0.0]),
-        "R" => ("right", [-margin, 0.0]),
+        "L" | "ML" | "LC" => ("left", [margin, 0.0]),
+        "R" | "MR" | "RC" => ("right", [-margin, 0.0]),
         "BL" => ("bottomLeft", [margin, -margin]),
-        "B" => ("bottom", [0.0, -margin]),
+        "B" | "BC" => ("bottom", [0.0, -margin]),
         "BR" => ("bottomRight", [-margin, -margin]),
         _ => ("center", [0.0, 0.0]),
     }
+}
+
+/// Whether a corner name sits on a side, where a card shares the frame
+/// with the picture and must stay narrower.
+fn on_a_side(pos: Option<&str>) -> bool {
+    pos.is_some_and(|p| {
+        let p = p.to_uppercase();
+        p.contains('L') || p.contains('R')
+    })
+}
+
+/// `text` in as few lines as keep each near `per_line` characters (three at
+/// most), broken at words so the lines come out about equally long.
+pub fn balanced_lines(text: &str, per_line: usize) -> Vec<String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let total: usize = text.chars().count();
+    let count = total
+        .div_ceil(per_line.max(1))
+        .clamp(1, 3)
+        .min(words.len().max(1));
+    if count <= 1 {
+        return vec![words.join(" ")];
+    }
+    // Greedy against an even share: a line closes when adding the next word
+    // would take it further past its share than stopping short of it.
+    let share = total as f64 / count as f64;
+    let mut lines: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for (i, word) in words.iter().enumerate() {
+        let left_after = words.len() - i;
+        let lines_left = count - lines.len();
+        let with =
+            current.chars().count() + word.chars().count() + usize::from(!current.is_empty());
+        let over = with as f64 - share;
+        let under = share - current.chars().count() as f64;
+        if !current.is_empty() && lines_left > 1 && (over > under || left_after < lines_left) {
+            lines.push(std::mem::take(&mut current));
+        }
+        if !current.is_empty() {
+            current.push(' ');
+        }
+        current.push_str(word);
+    }
+    lines.push(current);
+    lines
 }
 
 /// A lyric's lines as one transcript, each a sentence.
@@ -321,8 +451,92 @@ pub fn build(
     build_within(spec, base, out, cut, theme, probe, None)
 }
 
+/// What the recipe has staged so far: resources, and each source file's
+/// resource so a file named twice is one resource.
+struct Staged<'a> {
+    out: &'a Path,
+    probe: Probe<'a>,
+    resources: Vec<Value>,
+    by_file: HashMap<PathBuf, (String, Option<f64>)>,
+}
+
+impl Staged<'_> {
+    /// `source` as resource `id` (or the resource it already is), with
+    /// `extra` fields; its pixel size and length.
+    fn add(
+        &mut self,
+        source: &Path,
+        id: &str,
+        extra: Value,
+    ) -> Result<(String, f64, f64, Option<f64>), String> {
+        let key = std::fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
+        if let Some((known, duration)) = self.by_file.get(&key) {
+            let record = self
+                .resources
+                .iter_mut()
+                .find(|r| r["id"] == known.as_str());
+            if let (Some(record), Some(object)) = (record, extra.as_object()) {
+                for (k, v) in object {
+                    record[k] = v.clone();
+                }
+            }
+            return Ok((known.clone(), 1.0, 1.0, *duration));
+        }
+        let info = (self.probe)(source, false);
+        let filename = stage_into_resources(self.out, source, &info)?;
+        let mut record = json!({
+            "id": id, "kind": "image", "filename": filename,
+            "displayName": source.file_stem().unwrap_or_default().to_string_lossy(),
+            "addedAt": 0, "imageCuts": [], "disabledAudioTrackIndices": [],
+        });
+        if let Some((w, h)) = info.pixels {
+            record["pixelWidth"] = json!(w);
+            record["pixelHeight"] = json!(h);
+        }
+        if let Some(object) = extra.as_object() {
+            for (k, v) in object {
+                record[k] = v.clone();
+            }
+        }
+        if let Some(d) = info.duration.filter(|_| record["kind"] == "audio") {
+            record["duration"] = json!(d);
+        }
+        let size = info.pixels.unwrap_or((1.0, 1.0));
+        self.resources.push(record);
+        self.by_file.insert(key, (id.to_string(), info.duration));
+        Ok((id.to_string(), size.0, size.1, info.duration))
+    }
+
+    /// A named stretch of resource `id`'s file; the cut's id.
+    fn cut(
+        &mut self,
+        id: &str,
+        name: &str,
+        start: Option<f64>,
+        end: Option<f64>,
+    ) -> Option<String> {
+        if start.is_none() && end.is_none() {
+            return None;
+        }
+        let record = self.resources.iter_mut().find(|r| r["id"] == id)?;
+        let length = record["duration"].as_f64();
+        let cut_id = format!("{id}-{name}");
+        let cut = json!({
+            "id": cut_id, "name": name,
+            "trimStart": start.unwrap_or(0.0),
+            "trimEnd": end.or(length).unwrap_or(f64::MAX),
+        });
+        match record["mediaCuts"].as_array_mut() {
+            Some(cuts) => cuts.push(cut),
+            None => record["mediaCuts"] = json!([cut]),
+        }
+        Some(cut_id)
+    }
+}
+
 /// [`build`], every file the spec names refused unless it lies under
 /// `root` (the server's served folder) when one is given.
+#[allow(clippy::too_many_lines)]
 pub fn build_within(
     spec: &StorySpec,
     base: &Path,
@@ -335,7 +549,7 @@ pub fn build_within(
     let root = root
         .map(|r| std::fs::canonicalize(r).map_err(|e| format!("--root: {e}")))
         .transpose()?;
-    let find = |base: &Path, name: &str, image: bool, tall: bool| -> Result<PathBuf, String> {
+    let find = |name: &str, image: bool, tall: bool| -> Result<PathBuf, String> {
         let found = find(base, name, image, tall)?;
         if let Some(root) = &root {
             let real = std::fs::canonicalize(&found).map_err(|e| format!("{name}: {e}"))?;
@@ -365,80 +579,134 @@ pub fn build_within(
     if scenes.is_empty() {
         return Err("no scenes to cut".into());
     }
-    let mut resources: Vec<Value> = Vec::new();
-    let mut layers: Vec<Value> = Vec::new();
-    let stage = |resources: &mut Vec<Value>,
-                 source: &Path,
-                 id: &str,
-                 extra: Value|
-     -> Result<(f64, f64, Option<f64>), String> {
-        let video = false;
-        let info = probe(source, video);
-        let filename = stage_into_resources(out, source, &info)?;
-        let mut record = json!({
-            "id": id, "kind": "image", "filename": filename,
-            "displayName": source.file_stem().unwrap_or_default().to_string_lossy(),
-            "addedAt": 0, "imageCuts": [], "disabledAudioTrackIndices": [],
-        });
-        if let Some((w, h)) = info.pixels {
-            record["pixelWidth"] = json!(w);
-            record["pixelHeight"] = json!(h);
-        }
-        if let Some(object) = extra.as_object() {
-            for (k, v) in object {
-                record[k] = v.clone();
-            }
-        }
-        if let Some(d) = info.duration.filter(|_| record["kind"] == "audio") {
-            record["duration"] = json!(d);
-        }
-        let size = info.pixels.unwrap_or((1.0, 1.0));
-        resources.push(record);
-        Ok((size.0, size.1, info.duration))
+    let mut staged = Staged {
+        out,
+        probe,
+        resources: Vec::new(),
+        by_file: HashMap::new(),
     };
+    let mut layers: Vec<Value> = Vec::new();
     let accent = theme.accent.clone();
     let ink = theme.ink.clone();
     let caption_size = (short * 0.05).round();
+    let inset = (short * 0.06).round();
+    let canvas_aspect = cw / ch;
+    // A picture filling the frame, the whole of it showing.
+    let picture_layer = |id: &str, resource: &str, aspect: f64, during: Value| -> Value {
+        json!({
+            "id": id, "name": id, "kind": "image", "isEnabled": true,
+            "startTime": 0, "duration": 3, "resourceID": resource, "during": during,
+            "transitionIn": { "kind": "fade", "duration": 0.4 },
+            "keyframes": [{ "id": format!("{id}-k"), "time": 0, "placement": { "mode": "fill" },
+                            "viewport": window([0.5, 0.5, 1.0], aspect, canvas_aspect) }],
+        })
+    };
+    // A title or end card: at its corner with a safe inset, narrower on a
+    // side so the paper, its shadow and its tilt stay in the frame.
     let card = |id: &str, card: &Card, during: Value| -> Value {
-        let mut runs = vec![json!({ "text": card.text.to_uppercase() })];
+        // A long title breaks into balanced lines before it is fitted, so
+        // it fills the card instead of shrinking to one tiny line.
+        let mut runs: Vec<Value> = balanced_lines(&card.text.to_uppercase(), 16)
+            .into_iter()
+            .map(|line| json!({ "text": line }))
+            .collect();
         if let Some(sub) = &card.sub {
             runs.push(
-                json!({ "text": sub, "fontSize": caption_size * 0.55, "weight": "medium",
+                json!({ "text": sub, "fontSize": caption_size * 0.85, "weight": "medium",
                               "colorHex": accent }),
             );
         }
-        json!({
+        let side = on_a_side(card.pos.as_deref());
+        let fit = match (tall, side) {
+            (false, true) => 0.40,
+            (false, false) => 0.62,
+            (true, true) => 0.70,
+            (true, false) => 0.78,
+        };
+        let (anchor, offset) = corner(card.pos.as_deref(), inset);
+        let mut layer = json!({
             "id": id, "name": id, "kind": "caption", "isEnabled": true,
             "startTime": 0, "duration": 3,
-            "during": during,
             "captionStyle": {
                 "fontSize": caption_size * 2.2, "weight": "heavy", "textColorHex": ink,
                 "alignment": "leading", "plate": "indexCard", "padding": caption_size * 0.7,
-                "lineHeight": 1.12, "fitWidth": if tall { 0.84 } else { 0.62 },
-                "placement": { "anchor": "center" }, "runs": runs,
+                "lineHeight": 1.12, "fitWidth": fit,
+                "placement": { "anchor": anchor, "offset": offset }, "runs": runs,
             },
             "transitionIn": { "kind": "scale", "duration": 0.45, "easing": "easeOutBack" },
             "transitionOut": { "kind": "fade", "duration": 0.3 },
             "keyframes": [{ "id": format!("{id}-k"), "time": 0, "rotation": -2.0 }],
-        })
+        });
+        if !during.is_null() {
+            layer["during"] = during;
+        }
+        layer
+    };
+    let caption_style = json!({
+        "fontSize": caption_size, "weight": "bold", "textColorHex": "FFFFFF",
+        "strokeColorHex": "1A1410", "strokeWidth": (caption_size * 0.09).round(),
+        "backgroundOpacity": 0, "alignment": "center",
+        "placement": { "anchor": "bottom", "offset": [0, -(ch * 0.07).round()] },
+    });
+    let karaoke = |by: &str, max_words: Option<u32>| -> Value {
+        let mut c = json!({
+            "by": by, "style": caption_style,
+            "reveal": { "by": "word", "mode": "highlight", "highlightColorHex": accent },
+        });
+        if let Some(n) = max_words {
+            c["maxWords"] = json!(n);
+        }
+        c
     };
 
-    // The opening: the hook under the title card.
+    // The song's file, when there is a song: the hook may be a stretch of
+    // the same file, which is then one resource with two cuts.
+    let song_transcript = spec.song.as_ref().map(|s| as_sentences(&s.lines));
+    let sung = |song: &Song| -> Option<String> {
+        let said = song.sung.as_ref()?;
+        match find(said, false, tall) {
+            Ok(path) => std::fs::read_to_string(path).ok(),
+            Err(_) => Some(said.clone()),
+        }
+    };
+    let song_extra = |song: &Song, transcript: String| -> Value {
+        let mut extra = json!({ "kind": "audio", "transcript": transcript });
+        if let Some(said) = sung(song) {
+            extra["speech"] = json!({ "sung": said });
+        }
+        extra
+    };
+
+    // The opening: the hook under the title card (and its picture).
     let mut previous: Option<String> = None;
+    let mut sound: Vec<String> = Vec::new();
     if let Some(hook) = &spec.hook {
-        let source = find(base, &hook.file, false, tall)?;
-        stage(
-            &mut resources,
+        let source = find(&hook.file, false, tall)?;
+        let shared = spec.song.as_ref().is_some_and(|s| {
+            find(&s.file, false, tall)
+                .ok()
+                .and_then(|p| std::fs::canonicalize(p).ok())
+                == std::fs::canonicalize(&source).ok()
+        });
+        let extra = match (shared, &spec.song) {
+            (true, Some(song)) => song_extra(song, song_transcript.clone().unwrap_or_default()),
+            _ => json!({ "kind": "audio", "transcript": hook.lyric.clone().unwrap_or_default() }),
+        };
+        let (resource, ..) = staged.add(
             &source,
-            "hook-take",
-            json!({ "kind": "audio",
-            "transcript": hook.lyric.clone().unwrap_or_default() }),
+            if shared { "song-take" } else { "hook-take" },
+            extra,
         )?;
-        layers.push(json!({
+        let mut layer = json!({
             "id": "hook", "name": "Hook", "kind": "audio", "isEnabled": true,
-            "startTime": 0, "resourceID": "hook-take",
+            "startTime": 0, "resourceID": resource,
             "durationRule": { "kind": "fitContent" }, "keyframes": [],
-        }));
+        });
+        if let Some(cut_id) = staged.cut(&resource, "hook", hook.trim_start, hook.trim_end) {
+            layer["mediaCutID"] = json!(cut_id);
+        }
+        layers.push(layer);
+        sound.push("hook".into());
         previous = Some("hook".into());
     }
     if let Some(title) = &spec.title {
@@ -446,62 +714,77 @@ pub fn build_within(
             Some(hook) => json!({ "layers": [hook], "hold": 0.2 }),
             None => Value::Null,
         };
-        let mut layer = card("title", title, during);
+        if let Some(img) = &title.img {
+            let source = find(img, true, tall)?;
+            let (resource, iw, ih, _) = staged.add(&source, "title-picture", json!({}))?;
+            let span = match &previous {
+                Some(hook) => json!({ "layers": [hook], "hold": 0.4 }),
+                None => json!({ "layers": ["title"], "hold": 0.3 }),
+            };
+            layers.push(picture_layer(
+                "title-art",
+                &resource,
+                iw / ih.max(1.0),
+                span,
+            ));
+        }
+        layers.push(card("title", title, during));
         if previous.is_none() {
-            layer.as_object_mut().unwrap().remove("during");
             previous = Some("title".into());
         }
-        layers.push(layer);
     }
 
     // The scenes: each still over its own lines, the lines chained.
-    let caption_style = json!({
-        "fontSize": caption_size, "weight": "bold", "textColorHex": "FFFFFF",
-        "strokeColorHex": "1A1410", "strokeWidth": (caption_size * 0.09).round(),
-        "backgroundOpacity": 0, "alignment": "center",
-        "placement": { "anchor": "bottom", "offset": [0, -(ch * 0.07).round()] },
-    });
+    let duck = spec.bed.as_ref().map(|b| b.duck.unwrap_or(-10.0));
     let mut pops = 0usize;
     for scene in &scenes {
-        let picture = match (&scene.tall, tall) {
-            (Some(t), true) => &t.img,
-            _ => &scene.img,
-        };
-        let source = find(base, picture, true, tall)?;
+        let source = find(&scene.img, true, tall)?;
         let image_id = format!("img-{}", scene.n);
-        let (iw, ih, _) = stage(&mut resources, &source, &image_id, json!({}))?;
+        let (image_resource, iw, ih, _) = staged.add(&source, &image_id, json!({}))?;
         let aspect = iw / ih.max(1.0);
         let mut line_ids = Vec::new();
         for line in &scene.lines {
-            let source = find(base, &line.file, false, tall)?;
-            stage(
-                &mut resources,
-                &source,
-                &line.id,
-                json!({ "kind": "audio", "transcript": line.text }),
-            )?;
+            let source = find(&line.file, false, tall)?;
+            let mut extra = json!({ "kind": "audio", "transcript": line.text });
+            if let Some(speed) = line
+                .speed
+                .or(spec.voice_speed)
+                .filter(|s| (*s - 1.0).abs() > 1e-9)
+            {
+                extra["speed"] = json!(speed);
+            }
+            let (resource, ..) = staged.add(&source, &line.id, extra)?;
             let id = format!("vo-{}", line.id);
             let mut layer = json!({
                 "id": id, "name": line.id, "kind": "audio", "isEnabled": true,
-                "startTime": 0.6, "resourceID": line.id,
+                "startTime": 0.6, "resourceID": resource,
                 "durationRule": { "kind": "fitContent" }, "keyframes": [],
             });
             if let Some(after) = &previous {
                 layer["after"] = json!({ "layer": after, "offset": 0.18 });
             }
             if theme.captions {
-                layer["captions"] = json!({
-                    "by": "phrase", "maxWords": if tall { 5 } else { 7 },
-                    "style": caption_style,
-                    "reveal": { "by": "word", "mode": "highlight", "highlightColorHex": accent },
-                });
+                layer["captions"] = karaoke("phrase", Some(if tall { 5 } else { 7 }));
+            }
+            if let Some(db) = duck {
+                layer["audioFocus"] = json!(true);
+                layer["duckDb"] = json!(db);
+                layer["duckRamp"] = json!(0.4);
             }
             layers.push(layer);
+            sound.push(id.clone());
             previous = Some(id.clone());
             line_ids.push(id);
         }
+        let words = Words {
+            takes: scene
+                .lines
+                .iter()
+                .map(|l| (format!("vo-{}", l.id), l.text.clone()))
+                .collect(),
+            what: format!("scene {}", scene.n),
+        };
         // The camera: where it starts, then a move landing on each word.
-        let canvas_aspect = cw / ch;
         let start = scene
             .cam
             .iter()
@@ -519,7 +802,7 @@ pub fn build_within(
             let ramp = cam.ramp.unwrap_or(1.2);
             keyframes.push(json!({
                 "id": format!("{image_id}-k{}", k + 1),
-                "time": at_word(scene, word, ramp)?,
+                "time": words.at(word, ramp)?,
                 "viewport": window(vp, aspect, canvas_aspect),
                 "transitionDuration": ramp, "easing": "easeInOut",
             }));
@@ -527,80 +810,37 @@ pub fn build_within(
         let scene_id = format!("scene-{}", scene.n);
         layers.push(json!({
             "id": scene_id, "name": format!("Scene {}", scene.n), "kind": "image",
-            "isEnabled": true, "startTime": 0, "duration": 3, "resourceID": image_id,
+            "isEnabled": true, "startTime": 0, "duration": 3, "resourceID": image_resource,
             "during": { "layers": [line_ids.first(), line_ids.last()], "lead": 0.28, "hold": 0.38 },
             "transitionIn": { "kind": "fade", "duration": 0.35 },
             "keyframes": keyframes,
         }));
-        // Pops on words.
         for pop in &scene.pops {
             pops += 1;
-            let id = format!("pop-{}-{pops}", scene.n);
-            let (anchor, offset) = corner(pop.pos.as_deref(), (short * 0.05).round());
-            let mut placement = json!({ "anchor": anchor, "offset": offset });
-            if let Some(point) = pop.on {
-                placement = json!({ "anchor": "center", "on": scene_id, "at": point });
-            }
-            let tilt = [-3.0, 2.5, -1.5, 3.0][pops % 4];
-            let common = json!({
-                "id": id, "name": id, "isEnabled": true,
-                "startTime": at_word(scene, &pop.at, -0.05)?,
-                "duration": pop.hold.unwrap_or(2.6),
-                "transitionIn": { "kind": "scale", "duration": 0.35, "easing": "easeOutBack" },
-                "transitionOut": { "kind": "fade", "duration": 0.25 },
-            });
-            let mut layer = common;
-            match (pop.sticker.as_deref(), pop.kind.as_deref()) {
-                (sticker, kind) if sticker.is_some() || kind == Some("sticker") => {
-                    let spec = sticker.ok_or_else(|| format!("{id}: a sticker names one"))?;
-                    let file = stickers::file(spec)?;
-                    let sid = format!("st-{pops}");
-                    let (record, _) = crate::vector_record(out, &file, &sid, None)?;
-                    let _ = std::fs::remove_dir_all(file.parent().unwrap_or(&file));
-                    resources.push(record);
-                    layer["kind"] = json!("image");
-                    layer["resourceID"] = json!(sid);
-                    placement["height"] = json!((short * 0.17).round());
-                    layer["keyframes"] = json!([{ "id": format!("{id}-k"), "time": 0,
-                                                  "placement": placement, "rotation": tilt }]);
-                }
-                (_, kind) => {
-                    let text = pop
-                        .text
-                        .clone()
-                        .ok_or_else(|| format!("{id}: a pop says something"))?;
-                    let mut runs = vec![json!({ "text": text })];
-                    if let Some(sub) = &pop.sub {
-                        runs.push(json!({ "text": sub, "fontSize": caption_size * 0.5,
-                                          "weight": "regular" }));
-                    }
-                    let mut style = json!({
-                        "fontSize": caption_size * 0.75, "weight": "heavy", "textColorHex": ink,
-                        "alignment": "leading", "plate": if kind == Some("card") { "indexCard" } else { "tag" },
-                        "padding": caption_size * 0.35, "lineHeight": 1.1, "runs": runs,
-                    });
-                    if pop.on.is_none() {
-                        style["placement"] = placement.clone();
-                        layer["keyframes"] = json!([{ "id": format!("{id}-k"), "time": 0,
-                                                      "rotation": tilt }]);
-                    } else {
-                        // A caption does not sit on art; pin it by its corner.
-                        style["placement"] = json!({ "anchor": anchor, "offset": offset });
-                        layer["keyframes"] = json!([{ "id": format!("{id}-k"), "time": 0,
-                                                      "rotation": tilt }]);
-                    }
-                    layer["kind"] = json!("caption");
-                    layer["captionStyle"] = style;
-                }
-            }
-            layers.push(layer);
+            let made = pop_layers(
+                &mut staged,
+                pop,
+                pops,
+                &words,
+                Some(&scene_id),
+                &find,
+                &Look {
+                    short,
+                    caption_size,
+                    ink: &ink,
+                    accent: &accent,
+                    inset,
+                    tall,
+                },
+            )?;
+            layers.extend(made);
         }
         // Particles on words.
         for (k, fx) in scene.fx.iter().enumerate() {
             let id = format!("fx-{}-{}", scene.n, k + 1);
             let preset = fx.recipe.clone().unwrap_or_else(|| "stars".into());
             let rid = format!("{id}-recipe");
-            resources.push(json!({
+            staged.resources.push(json!({
                 "id": rid, "kind": "particles", "filename": "", "displayName": preset,
                 "addedAt": 0, "particles": { "preset": preset },
             }));
@@ -611,46 +851,47 @@ pub fn build_within(
             }
             layers.push(json!({
                 "id": id, "name": id, "kind": "drawing", "isEnabled": true,
-                "startTime": at_word(scene, &fx.at, 0.0)?, "duration": fx.seconds.unwrap_or(3.0),
+                "startTime": words.at(&fx.at, 0.0)?, "duration": fx.seconds.unwrap_or(3.0),
                 "resourceID": rid, "transitionOut": { "kind": "fade", "duration": 0.6 },
                 "keyframes": keyframes,
             }));
         }
     }
 
-    // The song, its stills over its lines, and the end card.
+    // The song, its stills over its lines, its pops, and the end card.
     let mut tail: Option<Value> = None;
     if let Some(song) = &spec.song {
-        let source = find(base, &song.file, false, tall)?;
-        stage(
-            &mut resources,
+        let source = find(&song.file, false, tall)?;
+        let (resource, ..) = staged.add(
             &source,
             "song-take",
-            json!({ "kind": "audio", "transcript": as_sentences(&song.lines) }),
+            song_extra(song, song_transcript.clone().unwrap_or_default()),
         )?;
         let mut layer = json!({
             "id": "song", "name": "Song", "kind": "audio", "isEnabled": true,
-            "startTime": 0, "resourceID": "song-take",
+            "startTime": 0, "resourceID": resource,
             "durationRule": { "kind": "fitContent" }, "keyframes": [],
         });
+        if let Some(cut_id) = staged.cut(&resource, "song", song.trim_start, song.trim_end) {
+            layer["mediaCutID"] = json!(cut_id);
+        }
         if let Some(after) = &previous {
             layer["after"] = json!({ "layer": after, "offset": 0.6 });
         }
         // A song runs on after its last line (an outro); the show ends 2.5 s
-        // after that line, with the end card.
+        // after that line, with the end card. Named by the song LAYER: the
+        // hook may play the same file first.
         if !song.lines.is_empty() {
             layer.as_object_mut().unwrap().remove("durationRule");
-            layer["duration"] = json!({ "sentence": song.lines.len(), "of": "song-take",
+            layer["duration"] = json!({ "sentence": song.lines.len(), "of": "song",
                                         "offset": 2.5 });
             layer["transitionOut"] = json!({ "kind": "fade", "duration": 2.0 });
         }
         if theme.captions && !song.lines.is_empty() {
-            layer["captions"] = json!({
-                "by": "sentence", "style": caption_style,
-                "reveal": { "by": "word", "mode": "highlight", "highlightColorHex": accent },
-            });
+            layer["captions"] = karaoke("sentence", None);
         }
         layers.push(layer);
+        sound.push("song".into());
         // Stills share the lines between them, a run of sentences each,
         // as word ranges counted the way the format counts words.
         let count = song.stills.len();
@@ -661,10 +902,9 @@ pub fn build_within(
             line_starts.push(line_starts.last().copied().unwrap_or(1) + n);
         }
         for (k, still) in song.stills.iter().enumerate() {
-            let source = find(base, still, true, tall)?;
+            let source = find(still, true, tall)?;
             let id = format!("still-{}", k + 1);
-            let picture = format!("{id}-picture");
-            let (iw, ih, _) = stage(&mut resources, &source, &picture, json!({}))?;
+            let (picture, iw, ih, _) = staged.add(&source, &format!("{id}-picture"), json!({}))?;
             let first = k * lines / count + 1;
             let last = ((k + 1) * lines / count).max(first);
             let during = if song.lines.is_empty() {
@@ -676,14 +916,36 @@ pub fn build_within(
                 json!({ "words": words, "of": "song", "lead": 0.4,
                         "hold": if k + 1 == count { 2.5 } else { 0.4 } })
             };
-            layers.push(json!({
-                "id": id, "name": id, "kind": "image", "isEnabled": true,
-                "startTime": 0, "duration": 3, "resourceID": picture,
-                "during": during,
-                "transitionIn": { "kind": "fade", "duration": 0.5 },
-                "keyframes": [{ "id": format!("{id}-k"), "time": 0, "placement": { "mode": "fill" },
-                                "viewport": window([0.5, 0.5, 1.0], iw / ih.max(1.0), cw / ch) }],
-            }));
+            let mut layer = picture_layer(&id, &picture, iw / ih.max(1.0), during);
+            layer["transitionIn"] = json!({ "kind": "fade", "duration": 0.5 });
+            if let Some(pulse) = &song.pulse {
+                layer["pulse"] = pulse.clone();
+            }
+            layers.push(layer);
+        }
+        let words = Words {
+            takes: vec![("song".into(), song.lines.join(" "))],
+            what: "the song".into(),
+        };
+        for pop in &song.pops {
+            pops += 1;
+            let made = pop_layers(
+                &mut staged,
+                pop,
+                pops,
+                &words,
+                None,
+                &find,
+                &Look {
+                    short,
+                    caption_size,
+                    ink: &ink,
+                    accent: &accent,
+                    inset,
+                    tall,
+                },
+            )?;
+            layers.extend(made);
         }
         // The end card comes up on the song's last line and stays past it.
         tail = Some(if song.lines.is_empty() {
@@ -694,18 +956,44 @@ pub fn build_within(
     }
     if let Some(end) = &spec.end {
         let during = tail.unwrap_or_else(|| json!({ "layers": [previous.clone()], "hold": 2.5 }));
+        if let Some(img) = &end.img {
+            let source = find(img, true, tall)?;
+            let (resource, iw, ih, _) = staged.add(&source, "end-picture", json!({}))?;
+            layers.push(picture_layer(
+                "end-art",
+                &resource,
+                iw / ih.max(1.0),
+                during.clone(),
+            ));
+        }
         let mut layer = card("end", end, during);
         layer["transitionIn"] = json!({ "kind": "fade", "duration": 0.6 });
         layers.push(layer);
+    }
+
+    // The bed: under everything, looped, ducked by every line.
+    if let Some(bed) = &spec.bed {
+        let source = find(&bed.file, false, tall)?;
+        let (resource, ..) = staged.add(
+            &source,
+            "bed-take",
+            json!({ "kind": "audio", "volume": bed.volume.unwrap_or(0.35) }),
+        )?;
+        layers.push(json!({
+            "id": "bed", "name": "Bed", "kind": "audio", "isEnabled": true,
+            "startTime": 0, "duration": 3, "resourceID": resource, "beyondEnd": "loop",
+            "during": { "layers": sound }, "transitionOut": { "kind": "fade", "duration": 1.5 },
+            "keyframes": [],
+        }));
     }
 
     // The stack, bottom to top: ground, scenes and stills, pops and
     // particles, cards; sound anywhere.
     let rank = |l: &Value| match l["kind"].as_str().unwrap_or_default() {
         "image"
-            if l["id"]
-                .as_str()
-                .is_some_and(|i| i.starts_with("scene") || i.starts_with("still")) =>
+            if l["id"].as_str().is_some_and(|i| {
+                i.starts_with("scene") || i.starts_with("still") || i.ends_with("-art")
+            }) =>
         {
             1
         }
@@ -715,7 +1003,11 @@ pub fn build_within(
     };
     layers.sort_by_key(rank);
     // The ground spans the whole show: from the first layer to the last.
-    let everything: Vec<Value> = layers.iter().map(|l| l["id"].clone()).collect();
+    let everything: Vec<Value> = layers
+        .iter()
+        .filter(|l| l["id"] != "bed")
+        .map(|l| l["id"].clone())
+        .collect();
     let mut stack = vec![json!({
         "id": "ground", "name": "Ground", "kind": "background", "isEnabled": true,
         "startTime": 0, "duration": 1,
@@ -743,13 +1035,13 @@ pub fn build_within(
         "id": crate::mint(), "name": name, "createdAt": 0, "state": "recorded",
         "trimStart": 0, "trimEnd": 1, "videoDuration": 1, "subtitles": [],
         "compositionSettings": settings,
-        "layers": stack, "resources": resources,
+        "layers": stack, "resources": staged.resources,
     });
     let meta = promo_model::ProjectMetadata::from_json(&file.to_string())
         .map_err(|e| format!("the show this recipe built is not a project: {e}"))?;
     write_metadata(&meta, &out.join("metadata.json"))?;
     Ok(format!(
-        "{} cut ({}×{}): {} scene(s), {} line(s), {pops} pop(s){}{} — validate and look \
+        "{} cut ({}×{}): {} scene(s), {} line(s), {pops} pop(s){}{}{} — validate and look \
          (promo frames) before rendering",
         if tall { "tall" } else { "wide" },
         cw,
@@ -766,7 +1058,114 @@ pub fn build_within(
         } else {
             ""
         },
+        if spec.bed.is_some() { ", a bed" } else { "" },
     ))
+}
+
+/// What every pop is sized and coloured by.
+struct Look<'a> {
+    short: f64,
+    caption_size: f64,
+    ink: &'a str,
+    accent: &'a str,
+    inset: f64,
+    tall: bool,
+}
+
+/// A pop's layers: its picture or words, and its sound.
+fn pop_layers(
+    staged: &mut Staged,
+    pop: &Pop,
+    n: usize,
+    words: &Words,
+    scene: Option<&str>,
+    find: &dyn Fn(&str, bool, bool) -> Result<PathBuf, String>,
+    look: &Look,
+) -> Result<Vec<Value>, String> {
+    let id = format!("pop-{n}");
+    let (anchor, offset) = corner(pop.pos.as_deref().or(Some("TL")), look.inset);
+    let mut placement = json!({ "anchor": anchor, "offset": offset });
+    if let (Some(point), Some(scene)) = (pop.on, scene) {
+        placement = json!({ "anchor": "center", "on": scene, "at": point });
+    }
+    let tilt = [-3.0, 2.5, -1.5, 3.0][n % 4];
+    let mut layer = json!({
+        "id": id, "name": id, "isEnabled": true,
+        "startTime": words.at(&pop.at, -0.05)?,
+        "duration": pop.hold.unwrap_or(2.6),
+        "transitionIn": { "kind": "scale", "duration": 0.35, "easing": "easeOutBack" },
+        "transitionOut": { "kind": "fade", "duration": 0.25 },
+    });
+    let kind = pop.kind.as_deref();
+    if pop.sticker.is_some() || kind == Some("sticker") {
+        let spec = pop
+            .sticker
+            .as_deref()
+            .ok_or_else(|| format!("{id}: a sticker names one"))?;
+        let file = stickers::file(spec)?;
+        let sid = format!("st-{n}");
+        let (record, _) = crate::vector_record(staged.out, &file, &sid, None)?;
+        let _ = std::fs::remove_dir_all(file.parent().unwrap_or(&file));
+        staged.resources.push(record);
+        layer["kind"] = json!("image");
+        layer["resourceID"] = json!(sid);
+        placement["height"] = json!((look.short * 0.17).round());
+        layer["keyframes"] = json!([{ "id": format!("{id}-k"), "time": 0,
+                                      "placement": placement, "rotation": tilt }]);
+    } else {
+        let text = pop
+            .text
+            .clone()
+            .ok_or_else(|| format!("{id}: a pop says something"))?;
+        let corner_place = json!({ "anchor": anchor, "offset": offset });
+        let style = if kind == Some("shout") {
+            // Big bare words — BOOM, WHOOSH — in the accent, outlined.
+            json!({
+                "fontSize": look.caption_size * if look.tall { 1.7 } else { 2.0 },
+                "weight": "black", "textColorHex": look.accent, "alignment": "center",
+                "strokeColorHex": "FFFFFF", "strokeWidth": (look.caption_size * 0.12).round(),
+                "backgroundOpacity": 0, "placement": corner_place,
+                "runs": [{ "text": text.to_uppercase() }],
+            })
+        } else {
+            let mut runs = vec![json!({ "text": text })];
+            if let Some(sub) = &pop.sub {
+                runs.push(json!({ "text": sub, "fontSize": look.caption_size * 0.5,
+                                  "weight": "regular" }));
+            }
+            json!({
+                "fontSize": look.caption_size * 0.75, "weight": "heavy",
+                "textColorHex": look.ink, "alignment": "leading",
+                "plate": if kind == Some("card") { "indexCard" } else { "tag" },
+                "padding": look.caption_size * 0.35, "lineHeight": 1.1, "runs": runs,
+                // A caption does not sit on art; it hangs by its corner.
+                "placement": corner_place,
+            })
+        };
+        let lean = if kind == Some("shout") {
+            tilt * 2.0
+        } else {
+            tilt
+        };
+        layer["kind"] = json!("caption");
+        layer["captionStyle"] = style;
+        layer["keyframes"] = json!([{ "id": format!("{id}-k"), "time": 0, "rotation": lean }]);
+    }
+    let mut made = vec![layer];
+    if let Some(sfx) = &pop.sfx {
+        let source = find(sfx, false, look.tall)?;
+        let (resource, ..) = staged.add(
+            &source,
+            &format!("sfx-{n}-take"),
+            json!({ "kind": "audio" }),
+        )?;
+        made.push(json!({
+            "id": format!("sfx-{n}"), "name": format!("sfx {n}"), "kind": "audio",
+            "isEnabled": true, "startTime": words.at(&pop.at, -0.05)?, "resourceID": resource,
+            "durationRule": { "kind": "fitContent" }, "keyframes": [],
+        }));
+    }
+    Ok(made)
 }
 
 /// promo_story: `{project, scenes, cut?, theme?}` — `scenes` the path of
@@ -797,15 +1196,14 @@ pub fn tool(args: &Value, root: Option<&Path>, probe: Probe) -> Result<String, S
     }
     let text =
         std::fs::read_to_string(&scenes).map_err(|e| format!("{}: {e}", scenes.display()))?;
-    let spec: StorySpec =
-        serde_json::from_str(&text).map_err(|e| format!("{}: {e}", scenes.display()))?;
+    let cut = Cut::parse(args.get("cut").and_then(Value::as_str).unwrap_or("wide"))?;
+    let spec = parse(&text, cut).map_err(|e| format!("{}: {e}", scenes.display()))?;
     let theme: Theme = match args.get("theme") {
         Some(t) if !t.is_null() => {
             serde_json::from_value(t.clone()).map_err(|e| format!("theme: {e}"))?
         }
         _ => Theme::default(),
     };
-    let cut = Cut::parse(args.get("cut").and_then(Value::as_str).unwrap_or("wide"))?;
     let base = scenes.parent().map(Path::to_path_buf).unwrap_or_default();
     build_within(&spec, &base, &out, cut, &theme, probe, root)
 }
@@ -816,18 +1214,14 @@ mod tests {
 
     #[test]
     fn a_camera_window_keeps_the_canvas_shape() {
-        // A 16:9 picture on a 16:9 canvas: the whole height is the whole picture.
         assert_eq!(
             window([0.5, 0.5, 1.0], 16.0 / 9.0, 16.0 / 9.0),
             [0.0, 0.0, 1.0, 1.0]
         );
-        // Half its height, centred off to the right: a window of the same shape.
         let w = window([0.7, 0.4, 0.5], 16.0 / 9.0, 16.0 / 9.0);
         assert_eq!(w, [0.45, 0.15, 0.5, 0.5]);
-        // A tall cut of a wide picture: a narrow strip, all of its height.
         let t = window([0.5, 0.5, 1.0], 16.0 / 9.0, 9.0 / 16.0);
         assert!((t[2] - 0.3164).abs() < 1e-3 && t[3] == 1.0, "{t:?}");
-        // Pushed against an edge, it slides back in.
         assert_eq!(window([0.98, 0.5, 0.5], 1.0, 1.0)[0], 0.5);
     }
 
@@ -841,5 +1235,52 @@ mod tests {
             as_sentences(&lines),
             "Salt on the window. Out to the headland."
         );
+    }
+
+    #[test]
+    fn each_cut_reads_its_own_overrides() {
+        let spec = json!({
+            "title": {"text": "T", "pos": "L", "tall": {"pos": "TC"}},
+            "scenes": [{"n": 1, "img": "s01", "lines": [{"id": "a", "file": "a.wav", "text": "x"}],
+                        "tall": {"img": "v01", "lines": [{"id": "b", "file": "b.wav", "text": "y"}]},
+                        "wide": {"cam": [{"from": [0.5, 0.5, 0.9]}]}}]
+        });
+        let tall: StorySpec = serde_json::from_value(for_cut(spec.clone(), Cut::Tall)).unwrap();
+        assert_eq!(tall.scenes[0].img, "v01");
+        assert_eq!(tall.scenes[0].lines[0].id, "b");
+        assert!(
+            tall.scenes[0].cam.is_empty(),
+            "the wide camera is not the tall cut's"
+        );
+        assert_eq!(tall.title.unwrap().pos.as_deref(), Some("TC"));
+        let wide: StorySpec = serde_json::from_value(for_cut(spec, Cut::Wide)).unwrap();
+        assert_eq!(wide.scenes[0].img, "s01");
+        assert_eq!(wide.scenes[0].cam.len(), 1);
+        assert_eq!(wide.title.unwrap().pos.as_deref(), Some("L"));
+    }
+
+    #[test]
+    fn a_long_title_breaks_into_even_lines() {
+        assert_eq!(
+            balanced_lines("HOW LUCY WALKED", 16),
+            vec!["HOW LUCY WALKED"]
+        );
+        assert_eq!(
+            balanced_lines("PARADE BALLOONS OVER THE TOWN", 16),
+            vec!["PARADE BALLOONS", "OVER THE TOWN"]
+        );
+        let three = balanced_lines("PARADE BALLOONS OVER TWO POINT SIX LIGHT-HOURS", 16);
+        assert_eq!(three.len(), 3, "{three:?}");
+        assert_eq!(
+            three.join(" "),
+            "PARADE BALLOONS OVER TWO POINT SIX LIGHT-HOURS"
+        );
+    }
+
+    #[test]
+    fn corners_have_their_aliases() {
+        assert_eq!(corner(Some("TC"), 10.0), ("top", [0.0, 10.0]));
+        assert_eq!(corner(Some("l"), 10.0), ("left", [10.0, 0.0]));
+        assert!(on_a_side(Some("L")) && on_a_side(Some("BR")) && !on_a_side(Some("TC")));
     }
 }

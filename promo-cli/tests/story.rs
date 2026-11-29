@@ -233,3 +233,212 @@ fn a_word_no_line_says_is_named() {
     assert!(String::from_utf8_lossy(&run.stderr).contains("no line says \"dinosaur\""));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The follow-ups from a real 12-scene episode: the title card over its own
+/// picture at a side, inside the frame; one song file as the hook and the
+/// song, two cuts; the song timed by its `sung` stamps; a voice speed; a
+/// scene re-shot for the reel; a pop's sound, a shout, and a ducked bed.
+#[test]
+fn the_episode_follow_ups() {
+    let dir = folder("follow");
+    let scenes = spec(&dir);
+    picture(&dir.join("img/s00.png"), 320, 180, [230, 230, 230]);
+    take(&dir.join("boom.wav"), 0.5);
+    take(&dir.join("bed.wav"), 3.0);
+    let mut file: Value = serde_json::from_str(&std::fs::read_to_string(&scenes).unwrap()).unwrap();
+    file["title"] = json!({"text": "Parade Balloons Over The Town", "sub": "Milo & Dot",
+                           "img": "s00", "pos": "L", "tall": {"pos": "TC"}});
+    file["hook"] = json!({"file": "song.wav", "trimStart": 0.0, "trimEnd": 1.5});
+    file["song"]["sung"] =
+        json!("[[A0]]\n[0.4:] Little bones in the sun\n[2.0:] Walking on and on");
+    file["voiceSpeed"] = json!(1.25);
+    file["bed"] = json!({"file": "bed.wav", "volume": 0.3});
+    file["scenes"][0]["pops"][0]["sfx"] = json!("boom.wav");
+    file["scenes"][1]["pops"] =
+        json!([{"at": "upright", "kind": "shout", "text": "whoa", "pos": "TR"}]);
+    file["scenes"][2]["tall"] = json!({"lines": [{"id": "l3t", "file": "tts/l3.wav",
+                                                   "text": "Three million years of bones."}]});
+    std::fs::write(&scenes, file.to_string()).unwrap();
+
+    let wide = dir.join("Wide.promo");
+    promo(&[
+        "story",
+        wide.to_str().unwrap(),
+        "--scenes",
+        scenes.to_str().unwrap(),
+    ]);
+    let meta: Value =
+        serde_json::from_str(&std::fs::read_to_string(wide.join("metadata.json")).unwrap())
+            .unwrap();
+    let layer = |id: &str| {
+        meta["layers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["id"] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("no layer {id}"))
+    };
+    let resource = |id: &str| {
+        meta["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["id"] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("no resource {id}"))
+    };
+    // One file, one resource, two cuts.
+    let song = resource("song-take");
+    assert_eq!(
+        song["mediaCuts"].as_array().unwrap().len(),
+        1,
+        "the hook's cut"
+    );
+    assert_eq!(layer("hook")["resourceID"], "song-take");
+    assert_eq!(layer("hook")["mediaCutID"], "song-take-hook");
+    assert_eq!(
+        layer("song")["duration"]["of"],
+        "song",
+        "named by the layer, not the file"
+    );
+    assert!(song["speech"]["sung"].as_str().unwrap().contains("[0.4:]"));
+    // Speed, sfx, shout, the bed and its ducks.
+    assert_eq!(resource("l1")["speed"], 1.25);
+    assert_eq!(layer("sfx-1")["startTime"]["word"], "puzzle");
+    let shout = meta["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["captionStyle"]["runs"][0]["text"] == "WHOA")
+        .expect("the shout");
+    assert!(shout["captionStyle"]["plate"].is_null());
+    assert_eq!(layer("bed")["beyondEnd"], "loop");
+    assert_eq!(layer("vo-l1")["duckDb"], -10.0);
+    assert_eq!(layer("title-art")["resourceID"], "title-picture");
+    assert_eq!(
+        layer("title")["captionStyle"]["placement"]["anchor"],
+        "left"
+    );
+    let check = promo(&["validate", wide.to_str().unwrap()]);
+    assert!(check.starts_with("ok"), "{check}");
+    // The hook hears the start of the file and the song the rest: no word
+    // of it goes unheard.
+    assert!(!check.contains("never heard"), "{check}");
+    // The song is timed by its stamps (no transcriber needed for lines).
+    let words = promo(&[
+        "words",
+        wide.to_str().unwrap(),
+        "--resource",
+        "song-take",
+        "--json",
+    ]);
+    let words: Value = serde_json::from_str(&words).unwrap();
+    assert!(
+        words["source"] == "lines:lyria"
+            || words["source"].as_str().unwrap().starts_with("transcribed"),
+        "{}",
+        words["source"]
+    );
+    // The title card, left, is inside the frame: no paper on the edges.
+    let out = dir.join("title.png");
+    promo(&[
+        "still",
+        wide.to_str().unwrap(),
+        "--out",
+        out.to_str().unwrap(),
+        "--time",
+        "0.9",
+    ]);
+    let img = image::open(&out).unwrap().to_rgb8();
+    let (w, h) = img.dimensions();
+    let paper = |x: u32, y: u32| {
+        let p = img.get_pixel(x, y);
+        p[0] > 235 && p[1] > 225 && p[2] > 200 && p[0] != p[2]
+    };
+    assert!(
+        (0..h).all(|y| !paper(0, y) && !paper(1, y)),
+        "the card touches the left edge"
+    );
+    assert!(
+        (0..h).any(|y| (0..w / 2).any(|x| paper(x, y))),
+        "no card on the left half"
+    );
+
+    // The tall cut: the re-shot scene's own line, the title at the top.
+    let tall = dir.join("Tall.promo");
+    promo(&[
+        "story",
+        tall.to_str().unwrap(),
+        "--scenes",
+        scenes.to_str().unwrap(),
+        "--cut",
+        "tall",
+    ]);
+    let meta: Value =
+        serde_json::from_str(&std::fs::read_to_string(tall.join("metadata.json")).unwrap())
+            .unwrap();
+    let ids: Vec<&str> = meta["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|l| l["id"].as_str())
+        .collect();
+    assert!(
+        ids.contains(&"vo-l3t") && !ids.contains(&"vo-l3"),
+        "{ids:?}"
+    );
+    let title = meta["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| l["id"] == "title")
+        .unwrap();
+    assert_eq!(title["captionStyle"]["placement"]["anchor"], "top");
+    let check = promo(&["validate", tall.to_str().unwrap()]);
+    assert!(check.starts_with("ok"), "{check}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One take played by two layers — a hook (a cut of its start) and the
+/// whole song — hears all of its words: validate does not say the song's
+/// later words are "never heard" because the hook, which plays first,
+/// stops early.
+#[test]
+fn a_take_split_between_two_layers_is_all_heard() {
+    let dir = folder("split");
+    let project = dir.join("Split.promo");
+    std::fs::create_dir_all(project.join("Resources")).unwrap();
+    take(&project.join("Resources/song.wav"), 4.0);
+    let file = json!({
+        "id": "P", "name": "Split", "createdAt": 0, "state": "recorded",
+        "trimStart": 0, "trimEnd": 6, "videoDuration": 6, "subtitles": [],
+        "compositionSettings": {"canvasWidth": 320, "canvasHeight": 180, "fps": 30},
+        "layers": [
+            {"id": "hook", "name": "Hook", "sortIndex": 0, "kind": "audio", "isEnabled": true,
+             "startTime": 0, "duration": 1.0, "resourceID": "t", "mediaCutID": "t-hook", "keyframes": []},
+            {"id": "song", "name": "Song", "sortIndex": 1, "kind": "audio", "isEnabled": true,
+             "startTime": 1.5, "duration": {"sentence": 2, "of": "song", "offset": 0.3},
+             "resourceID": "t", "keyframes": []}
+        ],
+        "resources": [{"id": "t", "kind": "audio", "filename": "song.wav", "displayName": "Song",
+                       "addedAt": 0, "duration": 4.0, "transcript": "One two. Three four.", "speech": {"sung": "[0.2:] One two\n[2.2:] Three four"},
+                       "mediaCuts": [{"id": "t-hook", "name": "hook", "trimStart": 0, "trimEnd": 1.0}]}]
+    });
+    std::fs::write(project.join("metadata.json"), file.to_string()).unwrap();
+    // The take's own word times, handed over: one a second.
+    let times = json!([{"text": "one", "start": 0.2, "end": 0.6}, {"text": "two", "start": 1.2, "end": 1.6},
+                       {"text": "three", "start": 2.2, "end": 2.6}, {"text": "four", "start": 3.2, "end": 3.6}]);
+    std::fs::write(dir.join("times.json"), times.to_string()).unwrap();
+    promo(&[
+        "words",
+        project.to_str().unwrap(),
+        "--resource",
+        "t",
+        "--import",
+        dir.join("times.json").to_str().unwrap(),
+    ]);
+    let said = promo(&["validate", project.to_str().unwrap()]);
+    assert!(!said.contains("never heard"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

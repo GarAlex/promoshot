@@ -1480,10 +1480,26 @@ pub(crate) fn findings(
                 });
             }
         }
-        // Words the layer never plays.
+        // Words no layer plays: every layer that plays this take counts —
+        // a song's hook (one cut of the file) and the song itself (another)
+        // hear its words between them.
         if take.player().is_some() {
+            let resource = take
+                .player()
+                .map(|p| p.resource.clone())
+                .unwrap_or_default();
+            let others: Vec<Take> = speech
+                .players
+                .iter()
+                .filter(|p| {
+                    p.resource == resource
+                        && Some(p.id.as_str()) != take.player().map(|q| q.id.as_str())
+                })
+                .filter_map(|p| speech.take_for(None, "", Some(&p.id)).ok().map(|(t, _)| t))
+                .collect();
+            let heard = |s: f64| take.out(s).is_some() || others.iter().any(|o| o.out(s).is_some());
             let unheard: Vec<usize> = (0..t.words.len())
-                .filter(|&i| take.out(t.words[i].start).is_none())
+                .filter(|&i| !heard(t.words[i].start))
                 .collect();
             if let (Some(a), Some(b)) = (unheard.first(), unheard.last()) {
                 problems.push(TimingProblem::TakeLongerThanLayer {
