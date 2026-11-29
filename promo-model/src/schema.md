@@ -284,8 +284,8 @@ narration's words (`{"word": 12, "of": "intro"}`, topic `speech`).
   with startTime/duration remaining the resolved answer every
   renderer reads. { "durationRule": { "kind": "fitContent" } } on an
   audio or video layer plays its RESOURCE out, however long the file
-  turns out to be (a speech draft with no file yet keeps its stored
-  duration). { "durationRule": { "kind": "fitDependents",
+  turns out to be — the part it plays (its media cut, the trim) at its
+  speed (a speech draft with no file yet keeps its stored duration). { "durationRule": { "kind": "fitDependents",
   "tail": 2.5 } } holds the layer AT LEAST its stored duration,
   extended so every layer whose start is anchored to it (its
   DEPENDENTS — containment via previousStart / nextStart, never the

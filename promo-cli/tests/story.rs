@@ -442,3 +442,92 @@ fn a_take_split_between_two_layers_is_all_heard() {
     assert!(!said.contains("never heard"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The post-steps after 0.8.1 (#41): the hook has karaoke too; a hook
+/// and a line play out the part they play at their speed (a cut, a
+/// voice speed) with no hand-set length; a reel whose hook is the first
+/// chorus and whose song is the last keeps the hook's words its own.
+#[test]
+fn the_reel_hook_and_song_need_no_post_step() {
+    let dir = folder("reel");
+    let scenes = spec(&dir);
+    take(&dir.join("song.wav"), 6.0);
+    let mut file: Value = serde_json::from_str(&std::fs::read_to_string(&scenes).unwrap()).unwrap();
+    file["hook"] = json!({"file": "song.wav", "trimStart": 0.0, "trimEnd": 1.5,
+                          "lyric": "Little bones in the sun"});
+    file["song"]["tall"] = json!({"trimStart": 4.0, "lines": ["Walking on and on"]});
+    file["voiceSpeed"] = json!(1.25);
+    std::fs::write(&scenes, file.to_string()).unwrap();
+
+    let build = |name: &str, cut: &str| {
+        let out = dir.join(name);
+        promo(&[
+            "story",
+            out.to_str().unwrap(),
+            "--scenes",
+            scenes.to_str().unwrap(),
+            "--cut",
+            cut,
+        ]);
+        let check = promo(&["validate", out.to_str().unwrap()]);
+        assert!(check.starts_with("ok"), "{cut}: {check}");
+    };
+    build("Wide.promo", "wide");
+    build("Tall.promo", "tall");
+    let meta = |name: &str| -> Value {
+        serde_json::from_str(
+            &std::fs::read_to_string(dir.join(name).join("metadata.json")).unwrap(),
+        )
+        .unwrap()
+    };
+    let find = |v: &Value, list: &str, id: &str| -> Value {
+        v[list]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["id"] == id)
+            .cloned()
+            .unwrap_or_else(|| panic!("no {id} in {list}"))
+    };
+
+    // Wide: the hook is a stretch of the whole song: one take, karaoke on both.
+    let w = meta("Wide.promo");
+    assert_eq!(find(&w, "layers", "hook")["resourceID"], "song-take");
+    assert!(
+        find(&w, "layers", "hook")["captions"].is_object(),
+        "the hook's karaoke"
+    );
+
+    // Tall: the last-chorus song says other words than the first-chorus
+    // hook, so the hook is a take of its own with its lyric.
+    let t = meta("Tall.promo");
+    let hook = find(&t, "layers", "hook");
+    assert_eq!(hook["resourceID"], "hook-take");
+    assert!(hook["captions"].is_object());
+    let hook_take = find(&t, "resources", "hook-take");
+    let song_take = find(&t, "resources", "song-take");
+    assert_eq!(hook_take["transcript"], "Little bones in the sun.");
+    assert_eq!(song_take["transcript"], "Walking on and on.");
+    assert_ne!(
+        hook_take["filename"], song_take["filename"],
+        "a copy of its own"
+    );
+
+    // Lengths, resolved: the hook its cut, a line its take at 1.25.
+    let resolved = |name: &str, id: &str| -> f64 {
+        let args = json!({"time": 0.5, "layer": id}).to_string();
+        let out = promo(&["explain", dir.join(name).to_str().unwrap(), "--args", &args]);
+        let v: Value = serde_json::from_str(&out).unwrap();
+        let life = &v["layers"][0]["life"];
+        life["end"].as_f64().unwrap() - life["start"].as_f64().unwrap()
+    };
+    assert!(
+        (resolved("Tall.promo", "hook") - 1.5).abs() < 0.01,
+        "the cut, not the file"
+    );
+    assert!(
+        (resolved("Wide.promo", "vo-l1") - 1.6).abs() < 0.01,
+        "2 s at 1.25"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -2,6 +2,12 @@
 
 Releases follow `0.MINOR.PATCH` until 1.0: MINOR moves for a new format rung (`minReaderVersion`), a new tool, or user/agent-visible behaviour changes; PATCH is for fixes and packaging updates.
 
+## Unreleased
+
+- `fitContent` plays out the part a layer plays at its speed: a media cut's stretch (a hook cut of the song file), a resource trim, a sped-up line — no hand-set length (#41).
+- A transcription is no longer a "mismatch" (confidence 0.3) for words heard before or after the part its script covers: a song heard whole whose script is its last chorus keeps its confidence, so its captions and song length are made (#41).
+- `promo story`: the hook gets karaoke captions; a hook and a song from one file share a take only when the hook plays a stretch of the song's own part, otherwise the hook is a take of its own with its `lyric` (a first-chorus hook before a last-chorus reel song) (#41).
+
 ## 0.8.1 — 2026-11-29
 
 - `promo story` follow-ups from a real 12-scene episode (#41): any object in `scenes.json` may carry `"tall": {…}` (or `"wide"`) whose fields replace its own in that cut — a re-shot reel scene with its own lines, camera and pops, a title placed differently; title and end cards take `img` (a picture under them) and `pos` with a safe inset, a narrower fit on a side, and long titles break into balanced lines; the hook and the song take `trimStart`/`trimEnd` and, sharing one file, become two cuts of one resource; `song.sung` (the provider's lyrics text, or a file of it) writes its line stamps onto the take; `voiceSpeed` and a line's `speed`; pop `sfx`, `kind: "shout"`, song `pops` and a `pulse` for its stills; a `bed` looped under the show and ducked by every line.

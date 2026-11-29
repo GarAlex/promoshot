@@ -422,6 +422,24 @@ pub fn balanced_lines(text: &str, per_line: usize) -> Vec<String> {
     lines
 }
 
+/// A lyric written as one text, its lines (a line per sentence).
+fn lyric_lines(lyric: &str) -> Vec<String> {
+    lyric
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(String::from)
+        .collect()
+}
+
+/// Whether the hook's stretch of the file lies inside the song's (an open
+/// end runs to the file's end).
+fn hook_inside(hook: &Song, song: &Song) -> bool {
+    let end = |s: &Song| s.trim_end.unwrap_or(f64::INFINITY);
+    song.trim_start.unwrap_or(0.0) <= hook.trim_start.unwrap_or(0.0) + 1e-9
+        && end(hook) <= end(song) + 1e-9
+}
+
 /// A lyric's lines as one transcript, each a sentence.
 fn as_sentences(lines: &[String]) -> String {
     lines
@@ -469,8 +487,20 @@ impl Staged<'_> {
         id: &str,
         extra: Value,
     ) -> Result<(String, f64, f64, Option<f64>), String> {
+        self.add_as(source, id, extra, true)
+    }
+
+    /// [`Staged::add`]; `shared: false` stages a copy of its own, a
+    /// resource another may not reuse (a take whose words are its own).
+    fn add_as(
+        &mut self,
+        source: &Path,
+        id: &str,
+        extra: Value,
+        shared: bool,
+    ) -> Result<(String, f64, f64, Option<f64>), String> {
         let key = std::fs::canonicalize(source).unwrap_or_else(|_| source.to_path_buf());
-        if let Some((known, duration)) = self.by_file.get(&key) {
+        if let Some((known, duration)) = self.by_file.get(&key).filter(|_| shared) {
             let record = self
                 .resources
                 .iter_mut()
@@ -503,7 +533,9 @@ impl Staged<'_> {
         }
         let size = info.pixels.unwrap_or((1.0, 1.0));
         self.resources.push(record);
-        self.by_file.insert(key, (id.to_string(), info.duration));
+        if shared {
+            self.by_file.insert(key, (id.to_string(), info.duration));
+        }
         Ok((id.to_string(), size.0, size.1, info.duration))
     }
 
@@ -682,20 +714,34 @@ pub fn build_within(
     let mut sound: Vec<String> = Vec::new();
     if let Some(hook) = &spec.hook {
         let source = find(&hook.file, false, tall)?;
-        let shared = spec.song.as_ref().is_some_and(|s| {
+        let same_file = spec.song.as_ref().is_some_and(|s| {
             find(&s.file, false, tall)
                 .ok()
                 .and_then(|p| std::fs::canonicalize(p).ok())
                 == std::fs::canonicalize(&source).ok()
         });
-        let extra = match (shared, &spec.song) {
-            (true, Some(song)) => song_extra(song, song_transcript.clone().unwrap_or_default()),
-            _ => json!({ "kind": "audio", "transcript": hook.lyric.clone().unwrap_or_default() }),
+        // One resource for both only when the hook plays a stretch of what
+        // the song's words cover. A first-chorus hook before a last-chorus
+        // song says other words: a take of its own, its lyric its words.
+        let shared = same_file
+            && spec
+                .song
+                .as_ref()
+                .is_some_and(|song| hook_inside(hook, song));
+        let hook_words = if shared {
+            song_transcript.clone().unwrap_or_default()
+        } else {
+            as_sentences(&lyric_lines(hook.lyric.as_deref().unwrap_or_default()))
         };
-        let (resource, ..) = staged.add(
+        let extra = match (shared, &spec.song) {
+            (true, Some(song)) => song_extra(song, hook_words.clone()),
+            _ => json!({ "kind": "audio", "transcript": hook_words }),
+        };
+        let (resource, ..) = staged.add_as(
             &source,
             if shared { "song-take" } else { "hook-take" },
             extra,
+            !same_file || shared,
         )?;
         let mut layer = json!({
             "id": "hook", "name": "Hook", "kind": "audio", "isEnabled": true,
@@ -704,6 +750,10 @@ pub fn build_within(
         });
         if let Some(cut_id) = staged.cut(&resource, "hook", hook.trim_start, hook.trim_end) {
             layer["mediaCutID"] = json!(cut_id);
+        }
+        // Karaoke under the hook too, on the words its stretch plays.
+        if theme.captions && !hook_words.trim().is_empty() {
+            layer["captions"] = karaoke("sentence", None);
         }
         layers.push(layer);
         sound.push("hook".into());

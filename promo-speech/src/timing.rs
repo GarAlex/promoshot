@@ -674,7 +674,9 @@ fn align_words(script: &[String], spoken: &[String]) -> Vec<std::ops::Range<usiz
 /// straight onto the script's words. Anything else is aligned word by word.
 /// A script word the source never voiced on its own is interpolated within
 /// its neighbours' gap (confidence 0.3). Over 25% of words deleted or
-/// inserted is a mismatch — the audio does not say this script — stored
+/// inserted (between the first and last word the script was heard on —
+/// more said before or after it is a longer recording, not another
+/// script) is a mismatch — the audio does not say this script — stored
 /// with confidence at most 0.3.
 pub fn record(script_text: &str, spoken: &Spoken, duration: f64) -> TakeTiming {
     let script = tokenize(script_text);
@@ -720,7 +722,14 @@ pub fn record(script_text: &str, spoken: &Spoken, duration: f64) -> TakeTiming {
     };
     let used: usize = runs.iter().map(Vec::len).sum();
     let deleted = runs.iter().filter(|r| r.is_empty()).count();
-    let inserted = spoken_words.len().saturating_sub(used);
+    // Only words heard INSIDE the script's span count against it: a song
+    // heard whole, whose script is its last chorus, says more than the
+    // script before and after it, and that is not a different script.
+    let heard = runs.iter().flatten();
+    let inserted = match (heard.clone().min(), heard.max()) {
+        (Some(first), Some(last)) => (last - first + 1).saturating_sub(used),
+        _ => spoken_words.len(),
+    };
     let mismatch = n > 0 && (deleted + inserted) * 4 > n;
     let mut words: Vec<Option<(f64, f64)>> = runs
         .iter()
@@ -1024,6 +1033,48 @@ mod tests {
         assert_eq!(timing.confidence, 0.97);
         assert_eq!(timing.sentences.len(), 1);
         assert_eq!(timing.sentences[0].end, 3.0);
+    }
+
+    /// A recording heard whole whose script is only part of it — a song's
+    /// last chorus — is not a mismatch: what is said before and after the
+    /// script is a longer recording. Words said INSIDE it still count.
+    #[test]
+    fn more_said_around_the_script_is_not_a_mismatch() {
+        let spoken = |words: &[(&str, f64, f64)]| Spoken {
+            words: spoken_words(words),
+            source: TimingSource::Transcribed("local".into()),
+            confidence: 0.9,
+            against: String::new(),
+        };
+        let whole = spoken(&[
+            ("salt", 0.0, 0.4),
+            ("on", 0.4, 0.6),
+            ("the", 0.6, 0.7),
+            ("window", 0.7, 1.2),
+            ("a", 2.0, 2.1),
+            ("verse", 2.1, 2.6),
+            ("goes", 2.6, 3.0),
+            ("here", 3.0, 3.4),
+            ("lift", 50.6, 51.0),
+            ("the", 51.0, 51.1),
+            ("balloons", 51.1, 51.8),
+            ("goodbye", 60.0, 60.8),
+        ]);
+        let timing = record("Lift the balloons.", &whole, 62.0);
+        assert_eq!(
+            timing.confidence, 0.9,
+            "eight words around a three-word script"
+        );
+        assert_eq!(timing.words[0].start, 50.6);
+
+        let padded = spoken(&[
+            ("lift", 0.0, 0.4),
+            ("oh", 0.5, 0.6),
+            ("yeah", 0.6, 0.8),
+            ("the", 0.9, 1.0),
+            ("balloons", 1.0, 1.6),
+        ]);
+        assert_eq!(record("Lift the balloons.", &padded, 2.0).confidence, 0.3);
     }
 
     /// A word the source never said is shared its neighbours' gap and

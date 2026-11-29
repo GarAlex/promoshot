@@ -88,9 +88,10 @@ impl std::fmt::Display for AttachmentProblem {
 }
 
 /// A layer's own stored duration, with `fitContent` resolved through it:
-/// the layer plays its RESOURCE out, however long the file turned out to be.
-/// Unknown content (a speech draft not yet synthesized) falls back to the
-/// stored number, so a draft show still lays out.
+/// the layer plays its RESOURCE out, however long the file turned out to be
+/// — the part it plays (its media cut, the trim), on the timeline's clock
+/// (the speed). Unknown content (a speech draft not yet synthesized) falls
+/// back to the stored number, so a draft show still lays out.
 fn effective_duration(layer: &ProjectLayer, resources: &[ProjectResource]) -> Option<f64> {
     if layer
         .duration_rule
@@ -100,7 +101,11 @@ fn effective_duration(layer: &ProjectLayer, resources: &[ProjectResource]) -> Op
             .resource_id
             .as_ref()
             .and_then(|id| resources.iter().find(|r| &r.id == id))
-            .and_then(|r| r.duration)
+            .filter(|r| r.duration.is_some_and(|d| d > 0.0))
+            .map(|r| {
+                let view = crate::mapping::resource_for_cut(r, layer.media_cut_id.as_deref());
+                crate::mapping::loop_period(&view) / crate::mapping::effective_speed(&view)
+            })
             .filter(|d| *d > 0.0)
         {
             return Some(length);
@@ -1275,6 +1280,66 @@ mod tests {
             "N stands"
         );
         assert!((layers[1].duration.unwrap() - 8.0).abs() < 1e-9);
+    }
+
+    /// `fitContent` plays out the part a layer plays, on the timeline's
+    /// clock: a media cut's stretch, a resource trim, divided by the speed.
+    #[test]
+    fn fit_content_plays_the_cut_at_its_speed() {
+        use promo_model::{DurationRule, DurationRuleKind};
+
+        let fit = |id: &str, cut: Option<&str>| {
+            let mut l = layer(id, 0, 0.0, Some(1.0));
+            l.kind = ProjectLayerKind::Audio;
+            l.resource_id = Some(if cut.is_some() { "Song" } else { id }.into());
+            l.media_cut_id = cut.map(Into::into);
+            l.duration_rule = Some(DurationRule {
+                kind: DurationRuleKind::FitContent,
+                tail: None,
+            });
+            l
+        };
+        let mut p = project(vec![
+            fit("Hook", Some("hook")),
+            fit("Line", None),
+            fit("Trimmed", None),
+            fit("Whole", None),
+        ]);
+        p.resources = Some(
+            [
+                r#"{"id": "Song", "kind": "audio", "filename": "s.mp3", "displayName": "s",
+                    "addedAt": 0, "duration": 120.0,
+                    "mediaCuts": [{"id": "hook", "trimStart": 30.0, "trimEnd": 42.4}]}"#,
+                r#"{"id": "Line", "kind": "audio", "filename": "l.wav", "displayName": "l",
+                    "addedAt": 0, "duration": 6.4, "speed": 1.28}"#,
+                r#"{"id": "Trimmed", "kind": "audio", "filename": "t.wav", "displayName": "t",
+                    "addedAt": 0, "duration": 10.0, "trimStart": 2.0, "trimEnd": 8.0}"#,
+                r#"{"id": "Whole", "kind": "audio", "filename": "w.wav", "displayName": "w",
+                    "addedAt": 0, "duration": 9.0}"#,
+            ]
+            .iter()
+            .map(|j| serde_json::from_str(j).unwrap())
+            .collect(),
+        );
+
+        assert!(resolve_attachments(&mut p).is_empty());
+        let length = |i: usize| p.layers.as_ref().unwrap()[i].duration.unwrap();
+        assert!(
+            (length(0) - 12.4).abs() < 1e-9,
+            "the cut, not the file: {}",
+            length(0)
+        );
+        assert!(
+            (length(1) - 5.0).abs() < 1e-9,
+            "6.4 s at 1.28: {}",
+            length(1)
+        );
+        assert!((length(2) - 6.0).abs() < 1e-9, "the trim: {}", length(2));
+        assert!(
+            (length(3) - 9.0).abs() < 1e-9,
+            "the whole file: {}",
+            length(3)
+        );
     }
 
     /// A peer anchor walks past other kinds to the nearest layer of its own,
