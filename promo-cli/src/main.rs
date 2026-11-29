@@ -870,7 +870,15 @@ fn story(rest: &[String]) -> Result<String, String> {
         None => Default::default(),
     };
     let base = scenes.parent().map(Path::to_path_buf).unwrap_or_default();
-    promo_author::story::build(&spec, &base, Path::new(out), cut, &theme, &host_probe)
+    promo_author::story::build(
+        &spec,
+        &base,
+        Path::new(out),
+        cut,
+        &theme,
+        &host_probe,
+        Some(&promo_media::dsp::excerpt_wav),
+    )
 }
 
 /// `promo sticker list` and `promo sticker add <project> <name> [--id <id>]

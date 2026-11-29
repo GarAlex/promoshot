@@ -510,7 +510,23 @@ fn the_reel_hook_and_song_need_no_post_step() {
     assert_eq!(song_take["transcript"], "Walking on and on.");
     assert_ne!(
         hook_take["filename"], song_take["filename"],
-        "a copy of its own"
+        "a take of its own"
+    );
+    // Only its stretch: the transcriber hears the hook, not the whole song,
+    // and its bytes are not the song's, so the two takes' timings never mix.
+    assert!(hook["mediaCutID"].is_null(), "the file is the stretch");
+    let bytes = |r: &Value| {
+        std::fs::read(
+            dir.join("Tall.promo/Resources")
+                .join(r["filename"].as_str().unwrap()),
+        )
+        .unwrap()
+    };
+    assert_ne!(bytes(&hook_take), bytes(&song_take));
+    assert!(
+        (hook_take["duration"].as_f64().unwrap() - 1.5).abs() < 0.01,
+        "{}",
+        hook_take["duration"]
     );
 
     // Lengths, resolved: the hook its cut, a line its take at 1.25.

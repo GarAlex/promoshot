@@ -465,9 +465,15 @@ pub fn build(
     cut: Cut,
     theme: &Theme,
     probe: Probe,
+    excerpt: Option<Excerpt>,
 ) -> Result<String, String> {
-    build_within(spec, base, out, cut, theme, probe, None)
+    build_within(spec, base, out, cut, theme, probe, excerpt, None)
 }
+
+/// Writes the stretch `start`..`end` (seconds, `None` to the end) of a
+/// sound file as a WAV of its own (`promo_media::dsp::excerpt_wav`): the
+/// host's, as the probe is.
+pub type Excerpt<'a> = &'a dyn Fn(&Path, f64, Option<f64>, &Path) -> Result<(), String>;
 
 /// What the recipe has staged so far: resources, and each source file's
 /// resource so a file named twice is one resource.
@@ -568,7 +574,7 @@ impl Staged<'_> {
 
 /// [`build`], every file the spec names refused unless it lies under
 /// `root` (the server's served folder) when one is given.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 pub fn build_within(
     spec: &StorySpec,
     base: &Path,
@@ -576,6 +582,7 @@ pub fn build_within(
     cut: Cut,
     theme: &Theme,
     probe: Probe,
+    excerpt: Option<Excerpt>,
     root: Option<&Path>,
 ) -> Result<String, String> {
     let root = root
@@ -737,18 +744,50 @@ pub fn build_within(
             (true, Some(song)) => song_extra(song, hook_words.clone()),
             _ => json!({ "kind": "audio", "transcript": hook_words }),
         };
-        let (resource, ..) = staged.add_as(
-            &source,
+        // A hook of its own from the song's file is ONLY its stretch, as a
+        // file of its own: the transcriber hears the hook rather than the
+        // whole song (a chorus sung twice lands on the hook's), and its
+        // bytes are not the song's, so the two takes' timings never mix.
+        let trimmed = hook.trim_start.is_some() || hook.trim_end.is_some();
+        let own_stretch = match excerpt.filter(|_| same_file && !shared && trimmed) {
+            Some(excerpt) => {
+                let stem = source.file_stem().unwrap_or_default().to_string_lossy();
+                let scratch =
+                    std::env::temp_dir().join(format!("promo-story-{}", std::process::id()));
+                std::fs::create_dir_all(&scratch).map_err(|e| e.to_string())?;
+                let path = scratch.join(format!("{stem}-hook.wav"));
+                excerpt(
+                    &source,
+                    hook.trim_start.unwrap_or(0.0),
+                    hook.trim_end,
+                    &path,
+                )?;
+                Some((scratch, path))
+            }
+            None => None,
+        };
+        let staged_from = own_stretch.as_ref().map_or(source.as_path(), |(_, p)| p);
+        let added = staged.add_as(
+            staged_from,
             if shared { "song-take" } else { "hook-take" },
             extra,
-            !same_file || shared,
-        )?;
+            !same_file || shared || own_stretch.is_some(),
+        );
+        if let Some((scratch, _)) = &own_stretch {
+            let _ = std::fs::remove_dir_all(scratch);
+        }
+        let (resource, ..) = added?;
         let mut layer = json!({
             "id": "hook", "name": "Hook", "kind": "audio", "isEnabled": true,
             "startTime": 0, "resourceID": resource,
             "durationRule": { "kind": "fitContent" }, "keyframes": [],
         });
-        if let Some(cut_id) = staged.cut(&resource, "hook", hook.trim_start, hook.trim_end) {
+        let cut_id = if own_stretch.is_some() {
+            None
+        } else {
+            staged.cut(&resource, "hook", hook.trim_start, hook.trim_end)
+        };
+        if let Some(cut_id) = cut_id {
             layer["mediaCutID"] = json!(cut_id);
         }
         // Karaoke under the hook too, on the words its stretch plays.
@@ -1220,7 +1259,12 @@ fn pop_layers(
 
 /// promo_story: `{project, scenes, cut?, theme?}` — `scenes` the path of
 /// the episode's JSON (its files beside it), `theme` an object.
-pub fn tool(args: &Value, root: Option<&Path>, probe: Probe) -> Result<String, String> {
+pub fn tool(
+    args: &Value,
+    root: Option<&Path>,
+    probe: Probe,
+    excerpt: Option<Excerpt>,
+) -> Result<String, String> {
     let out = PathBuf::from(
         args.get("project")
             .and_then(Value::as_str)
@@ -1255,7 +1299,7 @@ pub fn tool(args: &Value, root: Option<&Path>, probe: Probe) -> Result<String, S
         _ => Theme::default(),
     };
     let base = scenes.parent().map(Path::to_path_buf).unwrap_or_default();
-    build_within(&spec, &base, &out, cut, &theme, probe, root)
+    build_within(&spec, &base, &out, cut, &theme, probe, excerpt, root)
 }
 
 #[cfg(test)]

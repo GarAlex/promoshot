@@ -3483,6 +3483,7 @@ version = "0.8.2"
 dependencies = [
  "promo-author",
  "promo-editor",
+ "promo-media",
  "promo-midi",
  "promo-model",
  "promo-music",

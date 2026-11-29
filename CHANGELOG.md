@@ -2,6 +2,10 @@
 
 Releases follow `0.MINOR.PATCH` until 1.0: MINOR moves for a new format rung (`minReaderVersion`), a new tool, or user/agent-visible behaviour changes; PATCH is for fixes and packaging updates.
 
+## Unreleased
+
+- `promo story`: a hook of its own from the song's file (a first-chorus hook before a last-chorus reel song) is written as a WAV of only its stretch instead of a full copy with a cut. The transcriber hears the hook rather than the whole song, so a chorus sung twice lands on the hook's own; and its bytes are not the song's, so the song's timing is never read from the hook's record (#41).
+
 ## 0.8.2 — 2026-11-29
 
 - `fitContent` plays out the part a layer plays at its speed: a media cut's stretch (a hook cut of the song file), a resource trim, a sped-up line — no hand-set length (#41).

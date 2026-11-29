@@ -287,6 +287,45 @@ pub fn decode(bytes: Vec<u8>, extension: Option<&str>) -> Option<Pcm> {
     })
 }
 
+/// The stretch `start`..`end` (seconds; `None` runs to the end) of the
+/// sound in `source`, written to `out` as a 16-bit WAV at the file's own
+/// rate and channels — a take of its own for a stretch of a longer one.
+pub fn excerpt_wav(source: &Path, start: f64, end: Option<f64>, out: &Path) -> Result<(), String> {
+    let pcm = read_pcm(source)?;
+    let channels = pcm.channels.max(1);
+    let frames = pcm.samples.len() / channels;
+    let frame = |t: f64| ((t.max(0.0) * pcm.rate).round() as usize).min(frames);
+    let (a, b) = (frame(start), end.map_or(frames, frame));
+    if b <= a {
+        return Err(format!(
+            "{}: nothing between {start} s and {} s",
+            source.display(),
+            end.map_or("the end".into(), |e| format!("{e}"))
+        ));
+    }
+    let samples = &pcm.samples[a * channels..b * channels];
+    let rate = pcm.rate.round() as u32;
+    let data = (samples.len() * 2) as u32;
+    let mut wav = Vec::with_capacity(44 + data as usize);
+    wav.extend_from_slice(b"RIFF");
+    wav.extend_from_slice(&(36 + data).to_le_bytes());
+    wav.extend_from_slice(b"WAVEfmt ");
+    wav.extend_from_slice(&16u32.to_le_bytes());
+    wav.extend_from_slice(&1u16.to_le_bytes());
+    wav.extend_from_slice(&(channels as u16).to_le_bytes());
+    wav.extend_from_slice(&rate.to_le_bytes());
+    wav.extend_from_slice(&(rate * channels as u32 * 2).to_le_bytes());
+    wav.extend_from_slice(&(channels as u16 * 2).to_le_bytes());
+    wav.extend_from_slice(&16u16.to_le_bytes());
+    wav.extend_from_slice(b"data");
+    wav.extend_from_slice(&data.to_le_bytes());
+    for v in samples {
+        let q = (v.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+        wav.extend_from_slice(&q.to_le_bytes());
+    }
+    std::fs::write(out, wav).map_err(|e| format!("{}: {e}", out.display()))
+}
+
 /// The file's PCM at its own rate and channels: a WAV directly, MP3 and
 /// FLAC decoded here ([`decode`]), anything else (AAC, a video's sound)
 /// through ffmpeg — f32le, no resampling; the tracker

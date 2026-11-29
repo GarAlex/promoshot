@@ -623,9 +623,12 @@ where
         "promo_slideshow" => {
             promo_author::slideshow(args, config.root.as_deref(), &media::host_probe)
         }
-        "promo_story" => {
-            promo_author::story::tool(args, config.root.as_deref(), &media::host_probe)
-        }
+        "promo_story" => promo_author::story::tool(
+            args,
+            config.root.as_deref(),
+            &media::host_probe,
+            Some(&promo_media::dsp::excerpt_wav),
+        ),
         "promo_schema_full" => {
             let topics: Vec<String> = args
                 .get("topics")
