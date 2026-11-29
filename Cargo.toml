@@ -14,6 +14,7 @@ members = [
     "promo-midi",
     "promo-net",
     "promo-music",
+    "promo-whisper",
     "promo-svg",
     "promoshot-mcp",
 ]

@@ -1,0 +1,36 @@
+[package]
+name = "promo-whisper"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A local, offline transcriber for PromoShot: OpenAI Whisper in native Rust (candle), word times from its cross-attention, for sung lyrics and speech the aligner is unsure of"
+
+[lints]
+workspace = true
+
+[dependencies]
+promo-model = { path = "../promo-model" }
+# The model store (pinned files, resumable install) and the device choice
+# the music model already makes.
+promo-music = { path = "../promo-music" }
+serde.workspace = true
+serde_json.workspace = true
+# Inference: Hugging Face candle (MIT OR Apache-2.0), the published
+# safetensors of openai/whisper-* (MIT) loaded as they are.
+candle-core = "0.11"
+candle-nn = "0.11"
+# Whisper's byte-level BPE tokenizer.json (Apache-2.0).
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"] }
+# Whisper's 400-point STFT (MIT OR Apache-2.0).
+rustfft = "6"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+candle-core = { version = "0.11", features = ["metal", "accelerate"] }
+candle-nn = { version = "0.11", features = ["metal", "accelerate"] }
+
+[dev-dependencies]
+# The listen example decodes a file the way promo reads one.
+promo-media = { path = "../promo-media" }
+
+[features]
+cuda = ["candle-core/cuda", "candle-nn/cuda"]
