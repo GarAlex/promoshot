@@ -1203,6 +1203,11 @@ A reveal can arrive on a narration's words instead of at its own pace —
   the outlines are what draws; edit the SVG and import it again, or
   its text draws nothing. `missingFonts` names a family the import
   did not have — that text is in a fallback face.
+- Built-in props: `promo sticker list` names 37 (sun, star, magnifier,
+  footprints, brain, sieve, note, cassette, rocket, globe, lightbulb,
+  gear, question and exclamation marks…); `promo sticker add <project>
+  <name> --colors accent=B0522F` imports one as a vector, its inks
+  swapped (`sticker` on promo_upsert_layer the same).
 - An IMAGE layer shows it like a picture: `placement`, zoom, shifts,
   a keyframe `viewport`, an `imageCuts` cut (a crop of the drawing
   itself — the cut's `filename` may be empty), transitions, swaps,

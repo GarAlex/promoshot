@@ -23,6 +23,7 @@
 //! tools just edits the JSON.
 
 pub mod contract;
+pub mod stickers;
 
 use std::path::{Path, PathBuf};
 
@@ -318,7 +319,16 @@ pub fn upsert_layer(args: &Value, root: Option<&Path>, probe: Probe) -> Result<S
         .map_err(|_| format!("no metadata.json in {} — promo_init first", dir.display()))?;
     editable(&text, &dir)?;
     let mut meta = ProjectMetadata::from_json(&text).map_err(|e| format!("decode: {e}"))?;
-    let resolved = resolving_handles(&text, args);
+    let mut resolved = resolving_handles(&text, args);
+    // A built-in sticker (issue #43) is the file: written out, copied in
+    // as any SVG is.
+    if let Some(spec) = resolved.get("sticker").and_then(Value::as_str) {
+        let file = stickers::file(spec)?;
+        resolved["file"] = Value::String(file.to_string_lossy().into_owned());
+        if resolved.get("kind").is_none() {
+            resolved["kind"] = Value::String("image".into());
+        }
+    }
     let args = &resolved;
 
     let kind_name = required_str(args, "kind")?;

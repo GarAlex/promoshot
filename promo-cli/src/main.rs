@@ -105,6 +105,9 @@ USAGE:
     promo sounds [list | install generaluser]
         the sound banks MIDI renders with (PROMOSHOT_SOUNDS, else the
         per-user folder); install fetches GeneralUser GS and its licence
+    promo sticker [list | add <project-dir> <name> [--id <id>] [--colors ink=RRGGBB,…]]
+        a built-in prop (sun, magnifier, footprints, brain, cassette, …) as a
+        vector resource; --colors swaps its inks
     promo transcriber [list | install [small.en | small | base.en] | remove <model>]
         the local transcriber (OpenAI Whisper, native; small.en 969 MB by
         default; PROMOSHOT_WHISPER_MODELS, else beside the music models):
@@ -172,7 +175,7 @@ OPTIONS (`promo <command> --help` lists the ones a command takes):
     --into <dir>   skill install: install into this one folder only
     --dry-run      skill install: say what would be written, write nothing
     --count <n>    turntable: how many views around the model (1–64)
-    --id <id>      resource add: the new resource's id (default: a UUID)
+    --id <id>      resource add, sticker add: the new resource's id (default: a UUID)
     --name <text>  resource add: its display name (default: the file's name)
     --resource <id>
                    beats, words: the project's resource to measure (default:
@@ -196,6 +199,8 @@ OPTIONS (`promo <command> --help` lists the ones a command takes):
                    words: local — the installed Whisper hears the take,
                    offline; openai or elevenlabs — a provider times it, on
                    the person's key, never automatic
+    --colors ink=RRGGBB,…
+                   sticker add: swap the sticker's inks (sticker list names them)
     --sung         words, with --transcribe local: hear it as singing (a
                    take with only a transcript already is)
     --model <id>   words, with --transcribe local: small.en, small, base.en
@@ -364,6 +369,10 @@ fn run(args: &[String]) -> Result<ExitCode, String> {
     }
     if command == "transcriber" {
         println!("{}", transcriber(rest)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    if command == "sticker" {
+        println!("{}", sticker(rest)?);
         return Ok(ExitCode::SUCCESS);
     }
     // `resource add` takes a project AND a file.
@@ -809,6 +818,41 @@ fn resource(rest: &[String]) -> Result<String, String> {
     } else {
         answer
     })
+}
+
+/// `promo sticker list` and `promo sticker add <project> <name> [--id <id>]
+/// [--colors ink=RRGGBB,accent=RRGGBB]` (issue #43): a built-in prop as a
+/// vector resource, imported as any SVG is.
+fn sticker(rest: &[String]) -> Result<String, String> {
+    match rest.first().map(String::as_str) {
+        None | Some("list") => Ok(promo_author::stickers::list()),
+        Some("add") => {
+            let (Some(dir), Some(name)) = (rest.get(1), rest.get(2)) else {
+                return Err("sticker: expected `add <project-dir> <name>`".into());
+            };
+            let mut spec = name.clone();
+            let mut args = serde_json::json!({ "project": dir });
+            let mut i = 3;
+            while i < rest.len() {
+                let value = rest
+                    .get(i + 1)
+                    .cloned()
+                    .ok_or_else(|| format!("{}: expected a value", rest[i]))?;
+                match rest[i].as_str() {
+                    "--id" => args["resourceId"] = serde_json::json!(value),
+                    "--colors" => spec = format!("{spec} {value}"),
+                    other => return Err(format!("sticker add: unknown option `{other}`")),
+                }
+                i += 2;
+            }
+            let file = promo_author::stickers::file(&spec)?;
+            args["file"] = serde_json::json!(file.to_string_lossy());
+            let answer = promo_author::add_resource(&args, None, &host_probe);
+            let _ = std::fs::remove_dir_all(file.parent().unwrap_or(&file));
+            answer
+        }
+        Some(other) => Err(format!("sticker: `{other}` — list or add")),
+    }
 }
 
 /// An authoring verb through promo-author — the functions the headless MCP

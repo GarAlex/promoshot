@@ -483,10 +483,15 @@ is for; the schema section says how to write it.
   keyframe carrying that `motionPath`, and `"target": { "member":
   "<vase>" }`.
 - **Particles** (`particles`) — confetti, sparks, snow, played by a
-  DRAWING layer whose start is the burst's instant. Snow is `rate` 30,
-  direction 270, spread 20, gravity 0.2, turbulence 0.02, shape dot,
-  colours white; a bang is `burst` with no rate. Deterministic: the same
-  frame every time, on every host.
+  DRAWING layer whose start is the burst's instant. Start from a
+  `"preset"` — confetti, sparks, snow, stars, dust, spray, embers,
+  bubbles — and write only what differs; a bang is `burst` with no
+  rate. Deterministic: the same frame every time, on every host.
+- **On the art** (`place`) — a sticker, a doodle or a burst that must
+  stay on a face or a hand while the scene pushes in: its placement
+  `"on": "<scene layer>", "at": [x, y]` (0–1 of the scene's picture).
+  Stickers come built in: `promo sticker list`, then `sticker` on
+  promo_upsert_layer (`"heart accent=B0522F"`).
 - **Morph** (`morph`) — a body bursting into a word. Particles in a
   stage with `morph: { from, to }`, ramped by `progress` 0 → 1 on a
   drawing member; the first body dissolves as they leave and the second

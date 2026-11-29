@@ -602,6 +602,7 @@ pub fn tools(host: Host) -> Vec<Value> {
                         "Image/video to copy in — required to create, optional on \
                          update (a repoint). An .svg stays itself: a vector resource \
                          the core draws sharp at any size" },
+                    "sticker": { "type": "string", "description": "A built-in prop: `heart accent=B0522F`" },
                     "fadeIn": { "type": "number", "description": "Seconds" },
                     "frame": { "type": "object", "description":
                         "Resource dressing: {kind: \"device\"|\"border\", material, \
