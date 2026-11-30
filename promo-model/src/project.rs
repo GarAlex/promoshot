@@ -1891,6 +1891,9 @@ tolerant_enum!(
         (Flash, "flash"),
         (Glitch, "glitch"),
         (Dip, "dip"),
+        // A drawing build's step: a stroke drawn as if by pen. On a layer
+        // it plays as a fade, as an older reader plays it anywhere.
+        (Draw, "draw"),
     ]
 );
 
@@ -4127,6 +4130,10 @@ pub struct ProjectLayer {
     /// take. The renderer reads it as that reveal's `unitTimes`.
     #[serde(default, skip_serializing_if = "is_none")]
     pub reveal_times: Option<crate::speech::RevealTimes>,
+    /// On a layer showing a drawing build: its anchors set by name, in
+    /// layer-local seconds (core-private docs/DRAWING-BUILDS.md §2).
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub anchors: Option<std::collections::BTreeMap<String, serde_json::Value>>,
     #[serde(default)]
     pub keyframes: Vec<ProjectLayerKeyframe>,
     /// Unknown keys, preserved — see `ProjectMetadata::extra`.
@@ -4524,12 +4531,26 @@ pub struct DrawingShape {
 
 /// Mirrors `DrawingDocument`: legacy `canvasSize` is ignored on decode and
 /// never re-encoded.
-#[derive(Debug, Clone, PartialEq, Serialize, schemars::JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DrawingDocument {
     pub shapes: Vec<DrawingShape>,
     #[serde(skip_serializing_if = "is_none")]
     pub background_color_hex: Option<String>,
+    /// A build's named moments, with their default times
+    /// (`crate::build`). A layer showing the drawing may set any of them.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub anchors: Option<Vec<crate::build::DrawingAnchor>>,
+    /// A build's steps: shapes arriving and leaving at anchors. Without
+    /// them the drawing is a still picture.
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub steps: Option<Vec<crate::build::DrawingStep>>,
+    /// Seconds the finished build holds after its last step (default 1).
+    #[serde(default, skip_serializing_if = "is_none")]
+    pub hold: Option<f64>,
+    /// Unknown keys, preserved.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -4539,14 +4560,29 @@ struct DrawingDocumentWire {
     shapes: Option<Vec<DrawingShape>>,
     #[serde(default)]
     background_color_hex: Option<String>,
+    #[serde(default)]
+    anchors: Option<Vec<crate::build::DrawingAnchor>>,
+    #[serde(default)]
+    steps: Option<Vec<crate::build::DrawingStep>>,
+    #[serde(default)]
+    hold: Option<f64>,
+    #[serde(flatten)]
+    extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl<'de> Deserialize<'de> for DrawingDocument {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         let w = DrawingDocumentWire::deserialize(d)?;
+        let mut extra = w.extra;
+        // Legacy, ignored on decode and never re-encoded.
+        extra.remove("canvasSize");
         Ok(DrawingDocument {
             shapes: w.shapes.unwrap_or_default(),
             background_color_hex: w.background_color_hex,
+            anchors: w.anchors,
+            steps: w.steps,
+            hold: w.hold,
+            extra,
         })
     }
 }
@@ -5476,11 +5512,17 @@ impl ProjectMetadata {
         let all = crate::nesting::all_layers(self);
         if all.iter().any(|l| {
             l.auto_zoom.is_some()
+                || l.anchors.is_some()
                 || l.duck_db.is_some()
                 || l.duck_ramp.is_some()
                 || l.keyframes.iter().any(|k| k.needs_rung_48())
         }) || resources.iter().any(|r| {
             r.activity.is_some()
+                // A drawing build: a pre-48 writer's drawing kept only its
+                // shapes, so it would save the build away.
+                || r.drawing.as_ref().is_some_and(|d| {
+                    d.anchors.is_some() || d.steps.is_some() || d.hold.is_some()
+                })
                 || r.particles.as_ref().is_some_and(|p| p.preset.is_some())
                 || r.caption_style
                     .as_ref()

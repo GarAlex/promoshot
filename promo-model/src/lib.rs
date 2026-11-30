@@ -4,6 +4,7 @@
 //! are the parity gate — see `fixtures/projects/`).
 
 pub mod beat_cache;
+pub mod build;
 pub mod estimate;
 pub mod geometry;
 pub mod inventory;
@@ -686,6 +687,11 @@ mod schema_doc_tests {
             generated_by: None,
             // Derived from a shared synced reveal, the app form only.
             reveal_times: None,
+            anchors: Some(
+                [("curve".to_string(), serde_json::json!(2.5))]
+                    .into_iter()
+                    .collect(),
+            ),
             extra: serde_json::Map::new(),
         }
     }
@@ -726,6 +732,27 @@ mod schema_doc_tests {
                 }],
                 // The drawing canvas backdrop the app's editor paints.
                 background_color_hex: None,
+                anchors: Some(vec![build::DrawingAnchor {
+                    name: "curve".into(),
+                    at: None,
+                    after: Some(0.8),
+                    extra: serde_json::Map::new(),
+                }]),
+                steps: Some(vec![build::DrawingStep {
+                    at: Some("curve".into()),
+                    offset: Some(0.2),
+                    show: vec!["S".into()],
+                    hide: vec![],
+                    transition: Some(LayerTransition {
+                        kind: TransitionKind::Draw,
+                        from: None,
+                        duration: 1.2,
+                        easing: None,
+                    }),
+                    extra: serde_json::Map::new(),
+                }]),
+                hold: Some(1.0),
+                ..Default::default()
             }),
             path: Some(PathDocument {
                 start: Point(0.0, 0.0),
@@ -1002,6 +1029,8 @@ mod schema_doc_tests {
     /// enums; every entry must appear in schema.md verbatim.
     const VALUES: &[&str] = &[
         "lut",
+        // A drawing build's pen-stroke transition.
+        "draw",
         "normalize",
         "compressor",
         "eq",

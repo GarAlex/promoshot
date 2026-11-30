@@ -5,6 +5,7 @@
 //! a `HostSurface` (IOSurface, DMA-BUF, D3D handle or plain pixels), so the
 //! engine names no platform and builds everywhere.
 
+pub mod build;
 pub mod governor;
 pub mod mixer;
 pub mod model;

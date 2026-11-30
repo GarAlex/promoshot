@@ -2413,7 +2413,14 @@ impl PreviewEngine {
             .iter()
             .find(|r| Some(r.id.as_str()) == showing)?;
         let shapes = if let Some(doc) = resource.drawing.as_ref() {
-            vector_shapes(doc, settings)
+            // A build stands as it does at this instant on the layer's clock,
+            // its anchors where the layer sets them.
+            crate::build::shapes_at(
+                doc,
+                settings,
+                &|name| promo_model::build::anchor_seconds(layer.anchors.as_ref(), name),
+                tl::layer_local_time(layer, time),
+            )
         } else {
             let recipe = resource.particles.as_ref()?;
             crate::particles::particle_shapes(

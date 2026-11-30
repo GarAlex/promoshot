@@ -233,6 +233,7 @@ impl Picture {
             drawing: DrawingDocument {
                 shapes: out,
                 background_color_hex: None,
+                ..Default::default()
             },
             nodes: selection.unwrap_or_default(),
         })

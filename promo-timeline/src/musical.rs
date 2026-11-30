@@ -789,6 +789,12 @@ pub fn resolve_timing(meta: &mut ProjectMetadata, grids: &BeatGrids) -> TimingRe
     let mut report = TimingReport::default();
     // Generated content as written goes first — it is made again at the end.
     crate::beat_effects::settle(meta);
+    // A drawing build's length, on its own anchors: the resource's duration.
+    for resource in meta.resources.iter_mut().flatten() {
+        if let Some(doc) = resource.drawing.as_ref().filter(|d| d.is_build()) {
+            resource.duration = Some(doc.build_times(&|_| None).length);
+        }
+    }
     let resources = meta.resources.clone().unwrap_or_default();
 
     // A value someone edited stands as seconds, as a save would fold it;

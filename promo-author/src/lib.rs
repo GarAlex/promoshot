@@ -1704,6 +1704,10 @@ fn layer_doc(
         "tilt": promo_timeline::layer_tilt_offset(layer, time).map(|(x, y)| json!([x, y])),
         "viewport": promo_timeline::layer_viewport(layer, time),
         "gain": promo_timeline::layer_gain(layer, local, default_gain),
+        "build": resource
+            .and_then(|r| r.drawing.as_ref())
+            .filter(|d| d.is_build())
+            .map(|d| build_now(d, layer, local)),
         "caption": caption,
         "keyframes": { "count": layer.keyframes.len(),
                        "previous": previous.map(brief), "next": next.map(brief) },
@@ -2404,6 +2408,44 @@ pub(crate) fn fence_new_path(path: &Path, root: Option<&Path>) -> Result<(), Str
             root.display()
         ))
     }
+}
+
+/// A drawing build on a layer at a local time, for explain: the last step
+/// that has begun, and what each shape is doing — the step in force and
+/// the shapes showing.
+fn build_now(
+    doc: &promo_model::DrawingDocument,
+    layer: &promo_model::ProjectLayer,
+    local: f64,
+) -> Value {
+    use promo_model::build::Presence;
+    let set = |n: &str| promo_model::build::anchor_seconds(layer.anchors.as_ref(), n);
+    let times = doc.build_times(&set);
+    let step = times.steps.iter().rposition(|t| *t <= local);
+    let mut showing = Vec::new();
+    let mut arriving = Vec::new();
+    let mut leaving = Vec::new();
+    for (shape, state) in doc.shapes.iter().zip(doc.presence_at(&times, local)) {
+        match state {
+            Presence::Full => showing.push(json!(shape.id)),
+            Presence::Arriving { progress, .. } => {
+                arriving.push(json!({ "shape": shape.id, "progress": progress }));
+            }
+            Presence::Leaving { progress, .. } => {
+                leaving.push(json!({ "shape": shape.id, "progress": progress }));
+            }
+            Presence::Absent => {}
+        }
+    }
+    json!({
+        "step": step.map(|k| k + 1),
+        "steps": times.steps.len(),
+        "anchors": times.anchors.iter().map(|(n, t)| json!({ "name": n, "at": t })).collect::<Vec<_>>(),
+        "length": times.length,
+        "showing": showing,
+        "arriving": arriving,
+        "leaving": leaving,
+    })
 }
 
 #[cfg(test)]

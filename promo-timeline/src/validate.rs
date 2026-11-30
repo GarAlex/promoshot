@@ -59,6 +59,7 @@ pub fn findings(meta: &ProjectMetadata) -> Report {
     route_warnings(meta, &mut out);
     environment_warnings(meta, &mut out);
     particle_warnings(meta, &mut out);
+    build_warnings(meta, &mut out);
     stage_warnings(meta, &mut out);
     placeholder_narration_warnings(meta, &mut out);
     trailing_blank_warnings(meta, &mut out);
@@ -608,6 +609,93 @@ fn trailing_blank_warnings(meta: &ProjectMetadata, out: &mut Report) {
             holding.join(", and ")
         }
     ));
+}
+
+/// Drawing builds (core-private docs/DRAWING-BUILDS.md): what the build
+/// itself gets wrong, and what a layer showing it sets that it lacks — an
+/// anchor the drawing does not declare, a value that is not seconds (a word
+/// or a beat, which this build does not read yet), anchors on a drawing
+/// that is no build — and a build used as a mask, which masks with its
+/// finished picture.
+fn build_warnings(meta: &ProjectMetadata, out: &mut Report) {
+    let resources = meta.resources.as_deref().unwrap_or(&[]);
+    for resource in resources {
+        if let Some(doc) = resource.drawing.as_ref() {
+            for problem in doc.build_problems() {
+                out.warn(format!("drawing \"{}\": {problem}", resource.display_name));
+            }
+        }
+    }
+    for layer in promo_model::nesting::all_layers(meta) {
+        let doc = layer
+            .resource_id
+            .as_deref()
+            .and_then(|id| resources.iter().find(|r| r.id == id))
+            .and_then(|r| r.drawing.as_ref());
+        if let Some(mask) = layer
+            .mask_resource_id
+            .as_deref()
+            .and_then(|id| resources.iter().find(|r| r.id == id))
+            .filter(|r| r.drawing.as_ref().is_some_and(|d| d.is_build()))
+        {
+            out.warn(format!(
+                "layer \"{}\": its mask \"{}\" is a drawing build; a mask is its finished \
+                 picture, every step shown",
+                layer.name, mask.display_name
+            ));
+        }
+        let Some(set) = layer.anchors.as_ref() else {
+            continue;
+        };
+        let Some(doc) = doc.filter(|d| d.is_build()) else {
+            out.warn(format!(
+                "layer \"{}\": sets anchors, but what it shows is no drawing build; they do \
+                 nothing",
+                layer.name
+            ));
+            continue;
+        };
+        let declared: Vec<&str> = doc
+            .anchors
+            .iter()
+            .flatten()
+            .map(|a| a.name.as_str())
+            .collect();
+        for (name, value) in set {
+            if !declared.contains(&name.as_str()) {
+                out.warn(format!(
+                    "layer \"{}\": sets anchor \"{name}\", which its drawing does not declare \
+                     ({})",
+                    layer.name,
+                    if declared.is_empty() {
+                        "it declares none".to_string()
+                    } else {
+                        declared.join(", ")
+                    }
+                ));
+            } else if !value.is_number() {
+                out.warn(format!(
+                    "layer \"{}\": anchor \"{name}\" is {value}, not seconds — this build \
+                     reads seconds only, so the drawing's own time stands",
+                    layer.name
+                ));
+            }
+        }
+        let times = doc.build_times(&|n| promo_model::build::anchor_seconds(Some(set), n));
+        if times.anchors.windows(2).any(|w| w[1].1 < w[0].1) {
+            out.warn(format!(
+                "layer \"{}\": its anchors put the drawing's moments out of order ({}); the \
+                 steps play in time order",
+                layer.name,
+                times
+                    .anchors
+                    .iter()
+                    .map(|(n, t)| format!("{n} {t:.2} s"))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+    }
 }
 
 pub fn warnings(meta: &ProjectMetadata) -> Vec<String> {

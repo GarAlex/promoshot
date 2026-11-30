@@ -97,10 +97,20 @@ fn effective_duration(layer: &ProjectLayer, resources: &[ProjectResource]) -> Op
         .duration_rule
         .is_some_and(|r| r.kind == DurationRuleKind::FitContent)
     {
-        if let Some(length) = layer
+        let resource = layer
             .resource_id
             .as_ref()
-            .and_then(|id| resources.iter().find(|r| &r.id == id))
+            .and_then(|id| resources.iter().find(|r| &r.id == id));
+        // A drawing build lasts as long as its steps on THIS layer's
+        // anchors: two layers showing one build may differ.
+        if let Some(doc) = resource
+            .and_then(|r| r.drawing.as_ref())
+            .filter(|d| d.is_build())
+        {
+            let set = |name: &str| promo_model::build::anchor_seconds(layer.anchors.as_ref(), name);
+            return Some(doc.build_times(&set).length);
+        }
+        if let Some(length) = resource
             .filter(|r| r.duration.is_some_and(|d| d > 0.0))
             .map(|r| {
                 let view = crate::mapping::resource_for_cut(r, layer.media_cut_id.as_deref());
@@ -939,6 +949,7 @@ mod tests {
             shake: None,
             generated_by: None,
             reveal_times: None,
+            anchors: None,
             extra: Default::default(),
         }
     }

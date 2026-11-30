@@ -65,6 +65,50 @@ pub fn inspect(project: &Project, json: bool, decoders: bool) -> String {
     // nested layer places.
     let resources = project.resources();
     let all_layers = promo_model::nesting::all_layers(&project.meta);
+    // Drawing builds: each one's anchors, steps and length, and every
+    // layer showing it with the anchors it sets — the times a person
+    // dragging a tick or an agent writing seconds actually gets.
+    let builds: Vec<serde_json::Value> = resources
+        .iter()
+        .filter_map(|r| Some((r, r.drawing.as_ref().filter(|d| d.is_build())?)))
+        .map(|(r, doc)| {
+            let times = doc.build_times(&|_| None);
+            let steps: Vec<serde_json::Value> = doc
+                .steps
+                .iter()
+                .flatten()
+                .zip(&times.steps)
+                .map(|(s, at)| {
+                    serde_json::json!({
+                        "at": at, "anchor": s.at, "show": s.show, "hide": s.hide,
+                        "transition": s.transition.as_ref().map(|t| serde_json::json!({
+                            "kind": t.kind, "duration": t.duration })),
+                    })
+                })
+                .collect();
+            let shown_by: Vec<serde_json::Value> = all_layers
+                .iter()
+                .filter(|l| l.resource_id.as_deref() == Some(r.id.as_str()))
+                .map(|l| {
+                    let set = |n: &str| promo_model::build::anchor_seconds(l.anchors.as_ref(), n);
+                    let mine = doc.build_times(&set);
+                    serde_json::json!({
+                        "layer": l.id,
+                        "sets": l.anchors,
+                        "anchors": mine.anchors.iter().map(|(n, t)| serde_json::json!({ "name": n, "at": t })).collect::<Vec<_>>(),
+                        "length": mine.length,
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "id": r.id, "name": r.display_name,
+                "anchors": times.anchors.iter().map(|(n, t)| serde_json::json!({ "name": n, "at": t })).collect::<Vec<_>>(),
+                "steps": steps,
+                "length": times.length,
+                "shownBy": shown_by,
+            })
+        })
+        .collect();
     let compositions: Vec<serde_json::Value> = resources
         .iter()
         .filter(|r| r.kind == promo_model::ProjectResourceKind::Composition)
@@ -348,6 +392,7 @@ pub fn inspect(project: &Project, json: bool, decoders: bool) -> String {
             "duration": project.duration(),
             "updated": project.meta.updated_at,
             "compositions": compositions,
+            "builds": builds,
             "vectors": vectors,
             "layers": layers
                 .iter()
@@ -592,6 +637,82 @@ pub fn inspect(project: &Project, json: bool, decoders: bool) -> String {
                 c["duration"].as_f64().unwrap_or(0.0),
                 c["layers"],
             ));
+        }
+    }
+    if !builds.is_empty() {
+        out.push_str(&format!("builds:    {}\n", builds.len()));
+        let moments = |list: &serde_json::Value| -> String {
+            list.as_array()
+                .map(|a| {
+                    a.iter()
+                        .map(|x| {
+                            format!(
+                                "{} {:.2}s",
+                                x["name"].as_str().unwrap_or(""),
+                                x["at"].as_f64().unwrap_or(0.0)
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default()
+        };
+        for b in &builds {
+            out.push_str(&format!(
+                "  {}  \"{}\"  {:.2}s  anchors: {}\n",
+                b["id"].as_str().unwrap_or(""),
+                b["name"].as_str().unwrap_or(""),
+                b["length"].as_f64().unwrap_or(0.0),
+                moments(&b["anchors"]),
+            ));
+            for (k, s) in b["steps"].as_array().into_iter().flatten().enumerate() {
+                let ids = |key: &str| {
+                    s[key]
+                        .as_array()
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|v| v.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
+                        })
+                        .unwrap_or_default()
+                };
+                let mut said = format!(
+                    "    step {} at {:.2}s",
+                    k + 1,
+                    s["at"].as_f64().unwrap_or(0.0)
+                );
+                if let Some(anchor) = s["anchor"].as_str() {
+                    said.push_str(&format!(" ({anchor})"));
+                }
+                if !ids("show").is_empty() {
+                    said.push_str(&format!("  + {}", ids("show")));
+                }
+                if !ids("hide").is_empty() {
+                    said.push_str(&format!("  − {}", ids("hide")));
+                }
+                if let Some(t) = s["transition"].as_object() {
+                    said.push_str(&format!(
+                        "  {} {:.2}s",
+                        t["kind"].as_str().unwrap_or(""),
+                        t["duration"].as_f64().unwrap_or(0.0)
+                    ));
+                }
+                out.push_str(&said);
+                out.push('\n');
+            }
+            for l in b["shownBy"].as_array().into_iter().flatten() {
+                out.push_str(&format!(
+                    "    ◆ {}  {:.2}s{}\n",
+                    l["layer"].as_str().unwrap_or(""),
+                    l["length"].as_f64().unwrap_or(0.0),
+                    if l["sets"].is_null() {
+                        String::new()
+                    } else {
+                        format!("  sets → {}", moments(&l["anchors"]))
+                    }
+                ));
+            }
         }
     }
     if !vectors.is_empty() {

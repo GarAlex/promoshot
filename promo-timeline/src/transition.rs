@@ -147,6 +147,13 @@ fn progress(raw: f64) -> f64 {
     }
 }
 
+/// The effect of `transition` arriving, `progress` 0 → 1 (eased here): what
+/// a layer's transitionIn draws, and what a drawing build's step draws on
+/// the shapes it shows (and, counted back, on those it hides).
+pub fn arriving(transition: &LayerTransition, progress: f64) -> Effect {
+    shape(transition, progress)
+}
+
 fn shape(transition: &LayerTransition, progress: f64) -> Effect {
     // Eased HERE, once per half, so all five kinds share the ramp's clock —
     // the same central-easing rule the keyframe tracks follow.
@@ -159,7 +166,8 @@ fn shape(transition: &LayerTransition, progress: f64) -> Effect {
         .clamp(0.0, 1.0);
     let edge = transition.edge();
     match transition.kind {
-        TransitionKind::Fade | TransitionKind::Unknown(_) => Effect {
+        // A drawing build draws its strokes; on a layer, `draw` is a fade.
+        TransitionKind::Fade | TransitionKind::Draw | TransitionKind::Unknown(_) => Effect {
             opacity: progress,
             ..Effect::IDENTITY
         },
@@ -273,6 +281,7 @@ pub fn departing(transition: &LayerTransition, progress: f64) -> Effect {
             ..Effect::IDENTITY
         },
         TransitionKind::Fade
+        | TransitionKind::Draw
         | TransitionKind::Wipe
         | TransitionKind::Slide
         | TransitionKind::Scale

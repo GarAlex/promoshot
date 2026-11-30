@@ -1211,6 +1211,65 @@ A reveal can arrive on a narration's words instead of at its own pace —
   canvasHeight] with `strokeOpacity: 0` and `fillOpacity: 0` — then
   every point is a canvas pixel, with no placement needed.
 
+## Builds — build, builds, steps, step, anchors, anchor, draw, show, hide, hold, 2D animation, whiteboard, diagram that builds
+
+A drawing can BUILD: its shapes arrive and leave in steps, each with a
+transition, and the drawing then has a length. It is still a drawing
+resource shown by a drawing layer; at rest, every step done, it is
+exactly the still drawing.
+
+    "drawing": { "shapes": [ … each with an id … ],
+      "anchors": [ { "name": "axes", "at": 0 },
+                   { "name": "curve", "after": 0.8 },
+                   { "name": "label", "after": 1.5 } ],
+      "steps": [
+        { "at": "axes", "show": ["axis", "grid"],
+          "transition": { "kind": "wipe", "duration": 0.5 } },
+        { "at": "curve", "show": ["curve"],
+          "transition": { "kind": "draw", "duration": 1.2 } },
+        { "at": "label", "offset": 0.2, "hide": ["grid"], "show": ["label"],
+          "transition": { "kind": "fade", "duration": 0.3 } } ],
+      "hold": 1.0 }
+
+- `anchors` are the build's named moments, in order: `at` is seconds
+  from the drawing's start, `after` seconds after the anchor before it
+  (neither: the same moment as it).
+- A step lands on an anchor (`at`, its name), moved by `offset` seconds
+  either way; several steps may share one. With no `at` it lands where
+  the step before it did. `show` and `hide` list shape ids;
+  `transition` is a layer transition (`fade`, `wipe`, `slide`, `push`,
+  `scale`, `zoom`, `flash`, `dip` …) worn by those shapes, plus `draw`:
+  a stroke drawn as if by pen, a fill coming in over its last third.
+  No transition is a cut.
+- A shape no step names is there throughout. One whose first step
+  shows it waits for that step; one whose first step hides it is there
+  until then.
+- A wipe crosses the step's own shapes, not the whole drawing; a scale
+  grows from them; a slide comes in from the drawing's edge. The drawing
+  keeps its place on the canvas throughout.
+- Length: the last step's end (its time plus its transition) plus `hold`
+  (default 1 s). The resource's `duration` is that, written by the core;
+  `"durationRule": {"kind": "fitContent"}` on the layer lasts it. After
+  the last step the finished picture holds.
+- A LAYER showing the build sets its anchors on its own clock, in
+  layer-local seconds: `"anchors": { "curve": 2.5 }`. An anchor moves
+  its steps and the `after` anchors that follow it; lengths never
+  stretch. Two layers showing one build may time it differently, and
+  each lasts its own length. The drawing never names anything outside
+  itself; only a layer sets times.
+- As a mask, a build masks with its finished picture.
+- With promo_apply: `{"kind": "patchResource", "resourceID": "chart",
+  "patch": {"drawing": {"anchors": […], "steps": […]}}}` writes the
+  build (a list is replaced whole; the shapes stay), and
+  `{"kind": "updateLayer", "layerID": "chart-layer", "patch":
+  {"anchors": {"curve": 2.5}}}` sets a layer's anchor (`null` gives it
+  back to the drawing's default).
+- promo_inspect lists each build's anchors, steps and length, and each
+  layer's own; promo_explain at a time names the step in force and the
+  shapes showing, arriving and leaving; promo_validate names a step for
+  a shape or an anchor the drawing lacks, a shape shown while showing or
+  hidden while absent, and a layer anchor the drawing does not declare.
+
 ## Vectors — vector, svg, logo, icon, illustration, outlines, import
 
 - An SVG is a `vector` resource: the file stays in `Resources/`

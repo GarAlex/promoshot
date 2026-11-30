@@ -1285,11 +1285,54 @@
       ],
       "type": "object"
     },
-    "DrawingDocument": {
+    "DrawingAnchor": {
+      "additionalProperties": true,
       "properties": {
+        "after": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "at": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "DrawingDocument": {
+      "additionalProperties": true,
+      "properties": {
+        "anchors": {
+          "items": {
+            "$ref": "#/$defs/DrawingAnchor"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "backgroundColorHex": {
           "type": [
             "string",
+            "null"
+          ]
+        },
+        "hold": {
+          "format": "double",
+          "type": [
+            "number",
             "null"
           ]
         },
@@ -1298,6 +1341,15 @@
             "$ref": "#/$defs/DrawingShape"
           },
           "type": "array"
+        },
+        "steps": {
+          "items": {
+            "$ref": "#/$defs/DrawingStep"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
         }
       },
       "required": [
@@ -1391,6 +1443,47 @@
         "rect"
       ],
       "type": "string"
+    },
+    "DrawingStep": {
+      "additionalProperties": true,
+      "properties": {
+        "at": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hide": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "offset": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "show": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "transition": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LayerTransition"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "type": "object"
     },
     "DurationRule": {
       "properties": {
@@ -2887,6 +2980,13 @@
             {
               "type": "null"
             }
+          ]
+        },
+        "anchors": {
+          "additionalProperties": true,
+          "type": [
+            "object",
+            "null"
           ]
         },
         "audioFocus": {
@@ -5379,7 +5479,8 @@
         "zoom",
         "flash",
         "glitch",
-        "dip"
+        "dip",
+        "draw"
       ],
       "type": "string"
     },

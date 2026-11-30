@@ -2,6 +2,10 @@
 
 Releases follow `0.MINOR.PATCH` until 1.0: MINOR moves for a new format rung (`minReaderVersion`), a new tool, or user/agent-visible behaviour changes; PATCH is for fixes and packaging updates.
 
+## Unreleased
+
+- Drawing builds: a drawing's shapes can arrive and leave in `steps`, each with a transition (`fade`, `wipe`, `scale`, `slide`, … and the new `draw`, a stroke drawn as if by pen), at named `anchors` with default times; `hold` holds the finished picture. The drawing then has a length (`fitContent` lasts it), and a layer showing it sets any anchor in its own seconds (`"anchors": {"curve": 2.5}`), so two layers can time one build differently. At rest a build renders exactly as the still drawing. `promo inspect` lists builds, `promo explain` names the step in force, `promo validate` names steps and anchors that point at nothing. `patchResource` and `updateLayer` edit them.
+
 ## 0.8.4 — 2026-11-29
 
 - An audio layer's fades are its sound: `fadeIn`, `fadeOut` and a `transitionIn`/`transitionOut` envelope now scale its level in every mix (headless renders and both apps), under its gain keyframes. Until now they changed nothing you could hear, the song's 2 s fade at the end of a story included. A video layer's dissolve stays the picture's (#44).
