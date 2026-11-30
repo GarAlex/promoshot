@@ -2,7 +2,7 @@
 
 Releases follow `0.MINOR.PATCH` until 1.0: MINOR moves for a new format rung (`minReaderVersion`), a new tool, or user/agent-visible behaviour changes; PATCH is for fixes and packaging updates.
 
-## Unreleased
+## 0.8.4 — 2026-11-29
 
 - An audio layer's fades are its sound: `fadeIn`, `fadeOut` and a `transitionIn`/`transitionOut` envelope now scale its level in every mix (headless renders and both apps), under its gain keyframes. Until now they changed nothing you could hear, the song's 2 s fade at the end of a story included. A video layer's dissolve stays the picture's (#44).
 - `during`'s `lead` and `hold` may be negative, insetting the span: a title card over a hook comes down before the hook ends (#44).
