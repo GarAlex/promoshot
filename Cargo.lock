@@ -3270,6 +3270,7 @@ dependencies = [
  "promo-svg",
  "promo-timeline",
  "serde",
+ "serde_ignored",
  "serde_json",
  "uuid",
 ]

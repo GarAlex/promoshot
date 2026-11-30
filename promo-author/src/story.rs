@@ -45,6 +45,11 @@ pub struct StorySpec {
     /// Music under the whole show, ducked under every line.
     #[serde(default)]
     pub bed: Option<Bed>,
+    /// The fields the spec carries that promo story does not read, by
+    /// path (`hook.fade`, `scenes[].lines[].who`): named in the build's
+    /// answer rather than dropped in silence (issue #44).
+    #[serde(skip)]
+    pub ignored: Vec<String>,
 }
 
 /// The title or end card: words on an index card, at `pos` (a corner name,
@@ -73,6 +78,11 @@ pub struct Song {
     /// The hook's words.
     #[serde(default)]
     pub lyric: Option<String>,
+    /// Seconds it fades out over at its end. On the hook this is the tail
+    /// after the phrase: what follows comes in 0.6 s into it, and the
+    /// title card comes down as the first scene comes up (issue #44).
+    #[serde(default)]
+    pub fade_out: Option<f64>,
     /// The song's lines, in order.
     #[serde(default)]
     pub lines: Vec<String>,
@@ -288,7 +298,31 @@ pub fn for_cut(mut spec: Value, cut: Cut) -> Value {
 /// The spec as `cut` sees it, from its JSON text.
 pub fn parse(text: &str, cut: Cut) -> Result<StorySpec, String> {
     let value: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
-    serde_json::from_value(for_cut(value, cut)).map_err(|e| e.to_string())
+    let mut ignored: Vec<String> = Vec::new();
+    let mut spec: StorySpec = serde_ignored::deserialize(for_cut(value, cut), |path| {
+        // One entry per field, not per scene: list positions collapse,
+        // and an optional field's `?` step goes.
+        let named = path
+            .to_string()
+            .split('.')
+            .filter(|part| *part != "?")
+            .map(|part| {
+                if part.chars().all(|c| c.is_ascii_digit()) {
+                    "[]"
+                } else {
+                    part
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(".")
+            .replace(".[]", "[]");
+        if !ignored.contains(&named) {
+            ignored.push(named);
+        }
+    })
+    .map_err(|e| e.to_string())?;
+    spec.ignored = ignored;
+    Ok(spec)
 }
 
 /// A file the spec names, relative to the spec's folder; an image may be
@@ -719,6 +753,14 @@ pub fn build_within(
     // The opening: the hook under the title card (and its picture).
     let mut previous: Option<String> = None;
     let mut sound: Vec<String> = Vec::new();
+    let hook_fade = spec
+        .hook
+        .as_ref()
+        .and_then(|h| h.fade_out)
+        .filter(|f| *f > 0.0);
+    // What follows the hook comes in 0.6 s into its fade, never later than
+    // its usual beat after the hook's end.
+    let after_hook = |beat: f64| hook_fade.map_or(beat, |f| beat.min(0.6 - f));
     if let Some(hook) = &spec.hook {
         let source = find(&hook.file, false, tall)?;
         let same_file = spec.song.as_ref().is_some_and(|s| {
@@ -790,6 +832,9 @@ pub fn build_within(
         if let Some(cut_id) = cut_id {
             layer["mediaCutID"] = json!(cut_id);
         }
+        if let Some(fade) = hook_fade {
+            layer["fadeOut"] = json!(fade);
+        }
         // Karaoke under the hook too, on the words its stretch plays.
         if theme.captions && !hook_words.trim().is_empty() {
             layer["captions"] = karaoke("sentence", None);
@@ -799,15 +844,22 @@ pub fn build_within(
         previous = Some("hook".into());
     }
     if let Some(title) = &spec.title {
+        // Over a fading hook the card comes down as the first scene comes
+        // up (its still leads the first line by 0.28 s), and the picture
+        // under it once that still is in.
+        let (card_hold, art_hold) = match hook_fade {
+            Some(_) => (after_hook(0.18) - 0.25, after_hook(0.18) + 0.1),
+            None => (0.2, 0.4),
+        };
         let during = match &previous {
-            Some(hook) => json!({ "layers": [hook], "hold": 0.2 }),
+            Some(hook) => json!({ "layers": [hook], "hold": card_hold }),
             None => Value::Null,
         };
         if let Some(img) = &title.img {
             let source = find(img, true, tall)?;
             let (resource, iw, ih, _) = staged.add(&source, "title-picture", json!({}))?;
             let span = match &previous {
-                Some(hook) => json!({ "layers": [hook], "hold": 0.4 }),
+                Some(hook) => json!({ "layers": [hook], "hold": art_hold }),
                 None => json!({ "layers": ["title"], "hold": 0.3 }),
             };
             layers.push(picture_layer(
@@ -850,7 +902,12 @@ pub fn build_within(
                 "durationRule": { "kind": "fitContent" }, "keyframes": [],
             });
             if let Some(after) = &previous {
-                layer["after"] = json!({ "layer": after, "offset": 0.18 });
+                let offset = if after == "hook" {
+                    after_hook(0.18)
+                } else {
+                    0.18
+                };
+                layer["after"] = json!({ "layer": after, "offset": offset });
             }
             if theme.captions {
                 layer["captions"] = karaoke("phrase", Some(if tall { 5 } else { 7 }));
@@ -965,7 +1022,12 @@ pub fn build_within(
             layer["mediaCutID"] = json!(cut_id);
         }
         if let Some(after) = &previous {
-            layer["after"] = json!({ "layer": after, "offset": 0.6 });
+            let offset = if after == "hook" {
+                after_hook(0.6)
+            } else {
+                0.6
+            };
+            layer["after"] = json!({ "layer": after, "offset": offset });
         }
         // A song runs on after its last line (an outro); the show ends 2.5 s
         // after that line, with the end card. Named by the song LAYER: the
@@ -975,6 +1037,9 @@ pub fn build_within(
             layer["duration"] = json!({ "sentence": song.lines.len(), "of": "song",
                                         "offset": 2.5 });
             layer["transitionOut"] = json!({ "kind": "fade", "duration": 2.0 });
+        }
+        if let Some(fade) = song.fade_out.filter(|f| *f > 0.0) {
+            layer["transitionOut"] = json!({ "kind": "fade", "duration": fade });
         }
         if theme.captions && !song.lines.is_empty() {
             layer["captions"] = karaoke("sentence", None);
@@ -1129,9 +1194,17 @@ pub fn build_within(
     let meta = promo_model::ProjectMetadata::from_json(&file.to_string())
         .map_err(|e| format!("the show this recipe built is not a project: {e}"))?;
     write_metadata(&meta, &out.join("metadata.json"))?;
+    let ignored = if spec.ignored.is_empty() {
+        String::new()
+    } else {
+        format!(
+            ". Not read (promo story ignores them): {}",
+            spec.ignored.join(", ")
+        )
+    };
     Ok(format!(
         "{} cut ({}×{}): {} scene(s), {} line(s), {pops} pop(s){}{}{} — validate and look \
-         (promo frames) before rendering",
+         (promo frames) before rendering{ignored}",
         if tall { "tall" } else { "wide" },
         cw,
         ch,

@@ -17,5 +17,7 @@ promo-timeline = { path = "../promo-timeline" }
 promo-svg = { path = "../promo-svg", features = ["gpu"] }
 serde.workspace = true
 serde_json.workspace = true
+# `promo story` names the fields of a spec it does not read (issue #44).
+serde_ignored = "0.1"
 uuid = { version = "1", features = ["v4"] }
 

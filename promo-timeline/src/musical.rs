@@ -2009,8 +2009,10 @@ fn place_layer_spans(layers: &mut [ProjectLayer]) -> Vec<TimingProblem> {
             }
         }
         if let (false, Some((start, end))) = (failed, span) {
-            let lead = during.lead.unwrap_or(0.0).max(0.0);
-            let hold = during.hold.unwrap_or(0.0).max(0.0);
+            // Negative lead or hold insets the span: a title card over a
+            // hook comes down before the hook's fade (issue #44).
+            let lead = during.lead.unwrap_or(0.0);
+            let hold = during.hold.unwrap_or(0.0);
             let from = (start - lead).max(0.0);
             placed.push((layer.id.clone(), from, end + hold - from));
         }

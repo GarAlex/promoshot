@@ -547,3 +547,79 @@ fn the_reel_hook_and_song_need_no_post_step() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Issue #44: a hook's `fadeOut` is the tail after its phrase. The hook
+/// fades over it, the first line comes in 0.6 s into it, the title card
+/// comes down as the first scene comes up, and a field promo story does
+/// not read is named in its answer rather than dropped in silence.
+#[test]
+fn the_hook_fades_under_the_first_line() {
+    let dir = folder("fade");
+    let scenes = spec(&dir);
+    take(&dir.join("song.wav"), 6.0);
+    let mut file: Value = serde_json::from_str(&std::fs::read_to_string(&scenes).unwrap()).unwrap();
+    file["hook"] = json!({"file": "song.wav", "trimStart": 0.0, "trimEnd": 3.0,
+                          "fadeOut": 1.5, "fade": 2, "tall": {"fadeOut": 1.0}});
+    std::fs::write(&scenes, file.to_string()).unwrap();
+
+    let build = |name: &str, cut: &str| -> String {
+        let out = dir.join(name);
+        let said = promo(&[
+            "story",
+            out.to_str().unwrap(),
+            "--scenes",
+            scenes.to_str().unwrap(),
+            "--cut",
+            cut,
+        ]);
+        let check = promo(&["validate", out.to_str().unwrap()]);
+        assert!(check.starts_with("ok"), "{cut}: {check}");
+        said
+    };
+    let said = build("Wide.promo", "wide");
+    assert!(said.contains("hook.fade"), "{said}");
+    assert!(!said.contains("hook.fadeOut"), "{said}");
+    build("Tall.promo", "tall");
+    let life = |name: &str, id: &str| -> (f64, f64) {
+        let args = json!({"time": 0.5, "layer": id}).to_string();
+        let out = promo(&["explain", dir.join(name).to_str().unwrap(), "--args", &args]);
+        let v: Value = serde_json::from_str(&out).unwrap();
+        let life = &v["layers"][0]["life"];
+        (
+            life["start"].as_f64().unwrap(),
+            life["end"].as_f64().unwrap(),
+        )
+    };
+    let hook = |name: &str| {
+        layers(&dir.join(name))
+            .into_iter()
+            .find(|l| l["id"] == "hook")
+            .unwrap()
+    };
+    let near = |a: f64, b: f64, what: &str| assert!((a - b).abs() < 0.01, "{what}: {a} vs {b}");
+
+    // Wide: the hook is 3 s, fading over its last 1.5.
+    assert_eq!(hook("Wide.promo")["fadeOut"], 1.5);
+    near(life("Wide.promo", "hook").1, 3.0, "the hook's end");
+    near(life("Wide.promo", "vo-l1").0, 2.1, "0.6 s into the fade");
+    near(
+        life("Wide.promo", "title").1,
+        1.85,
+        "the card, as scene 1 comes up",
+    );
+    near(
+        life("Wide.promo", "scene-1").0,
+        1.82,
+        "scene 1 leads its line",
+    );
+
+    // Tall: its own fade, the same rule.
+    assert_eq!(hook("Tall.promo")["fadeOut"], 1.0);
+    near(
+        life("Tall.promo", "vo-l1").0,
+        2.6,
+        "0.6 s into the shorter fade",
+    );
+    near(life("Tall.promo", "title").1, 2.35, "the card");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -741,6 +741,50 @@ mod tests {
         assert!((at(9.0) - 1.0).abs() < 1e-6, "open after B's ramp");
     }
 
+    /// Issue #44: an audio layer's fades are its sound's. A 2 s fadeOut
+    /// on a 6 s hook is full until 4 s, half at 5 s and silent at its end;
+    /// a fadeIn rises the same way, a gain keyframe still scales under it,
+    /// and a video layer's dissolve leaves its sound alone.
+    #[test]
+    fn an_audio_layers_fades_are_its_sound() {
+        let raw = r#"{"id":"P","name":"d","createdAt":0,"state":"recorded",
+            "trimStart":0,"trimEnd":0,"videoDuration":0,"subtitles":[],
+            "compositionSettings":{"canvasWidth":320,"canvasHeight":180,"backgroundColorHex":"000000"},
+            "resources":[{"id":"M","kind":"audio","filename":"m.wav","displayName":"m","addedAt":0,"duration":20,
+                          "imageCuts":[],"disabledAudioTrackIndices":[]},
+                         {"id":"V","kind":"video","filename":"v.mp4","displayName":"v","addedAt":0,"duration":20,
+                          "imageCuts":[],"disabledAudioTrackIndices":[]}],
+            "layers":[{"id":"H","name":"hook","sortIndex":0,"kind":"audio","isEnabled":true,"startTime":1,"duration":6,
+                       "resourceID":"M","fadeOut":2,"keyframes":[]},
+                      {"id":"S","name":"song","sortIndex":1,"kind":"audio","isEnabled":true,"startTime":10,"duration":4,
+                       "resourceID":"M","transitionIn":{"kind":"fade","duration":1},
+                       "keyframes":[{"id":"g","time":0,"gain":0.5,"transitionDuration":0}]},
+                      {"id":"W","name":"clip","sortIndex":2,"kind":"video","isEnabled":true,"startTime":0,"duration":4,
+                       "resourceID":"V","fadeOut":2,"keyframes":[]}]}"#;
+        let p = ProjectMetadata::from_json(raw).expect("decode");
+        let (inputs, _) = audio_graph(&p, &|_| true);
+        let level = |id: &str, t: f64| {
+            let input = inputs.iter().find(|i| i.layer_id == id).expect(id);
+            sample_automation(t, input.volume_points.as_deref().expect("points"))
+        };
+        assert!((level("H", 3.0) - 1.0).abs() < 1e-6, "full before the fade");
+        assert!((level("H", 5.0) - 1.0).abs() < 1e-6, "the fade starts at 5");
+        assert!(
+            (level("H", 6.0) - 0.5).abs() < 1e-3,
+            "half: {}",
+            level("H", 6.0)
+        );
+        assert!(level("H", 7.0).abs() < 1e-6, "silent at its end");
+        assert!(level("S", 10.0).abs() < 1e-6, "the fadeIn starts silent");
+        assert!(
+            (level("S", 10.5) - 0.25).abs() < 1e-3,
+            "half of the 0.5 gain"
+        );
+        assert!((level("S", 12.0) - 0.5).abs() < 1e-6, "the gain after it");
+        let clip = inputs.iter().find(|i| i.layer_id == "W").expect("W");
+        assert!(clip.volume_points.is_none(), "a dissolve is the picture's");
+    }
+
     /// Issue #17: an audio layer on a VIDEO resource plays the video's
     /// sound — the input a video layer of the same cut would make (its
     /// ranges, speed, volume, disabled tracks, every track), focused as the

@@ -631,6 +631,63 @@ fn automation_points(layer: &ProjectLayer, base: f32) -> Option<Vec<VolumePoint>
     Some(points)
 }
 
+/// An audio layer's level as absolute volume points: its gain keyframes
+/// times the envelope its `fadeIn` / `fadeOut` (or `transitionIn` /
+/// `transitionOut`) draws on its edges — the same curve its picture would
+/// fade by, and on a layer that is only sound, the one thing a fade can
+/// mean (issue #44). Other kinds keep their gain alone: a clip's dissolve
+/// is a picture's.
+fn sound_points(layer: &ProjectLayer, base: f32) -> Option<Vec<VolumePoint>> {
+    let keyed = automation_points(layer, base);
+    if layer.kind != ProjectLayerKind::Audio {
+        return keyed;
+    }
+    let mut edges = Vec::new();
+    if let Some(t) = crate::transition::incoming(layer).filter(|t| t.duration > 0.0) {
+        edges.push((layer.start_time, layer.start_time + t.duration));
+    }
+    if let (Some(span), Some(t)) = (
+        layer.duration,
+        crate::transition::outgoing(layer).filter(|t| t.duration > 0.0),
+    ) {
+        let end = layer.start_time + span;
+        edges.push((end - t.duration, end));
+    }
+    if edges.is_empty() {
+        return keyed;
+    }
+    let curve = keyed.unwrap_or_else(|| {
+        vec![VolumePoint {
+            time: layer.start_time.max(0.0),
+            volume: base.clamp(0.0, 1.0),
+        }]
+    });
+    // Breakpoints: the gain's own, and each edge sampled finely enough
+    // that an eased fade is its curve rather than a straight line.
+    const STEPS: usize = 24;
+    let mut times: Vec<f64> = curve.iter().map(|p| p.time).collect();
+    for (from, to) in edges {
+        for i in 0..=STEPS {
+            times.push(from + (to - from) * i as f64 / STEPS as f64);
+        }
+    }
+    times.retain(|t| t.is_finite());
+    times.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    times.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+    Some(
+        times
+            .into_iter()
+            .map(|time| VolumePoint {
+                time,
+                volume: sample_automation(time, &curve)
+                    * crate::transition::effect(layer, time)
+                        .opacity
+                        .clamp(0.0, 1.0) as f32,
+            })
+            .collect(),
+    )
+}
+
 /// The sound of a composition placed as a clip by `parent`: every
 /// sound-making layer inside, with its window moved onto the parent's
 /// clock — offset by the parent's start, scaled by the parent's speed,
@@ -862,7 +919,7 @@ fn nested_inputs(
             continue;
         }
         let is_video = stored.kind == ProjectResourceKind::Video;
-        let volume_points = automation_points(layer, res.effective_volume()).map(|points| {
+        let volume_points = sound_points(layer, res.effective_volume()).map(|points| {
             points
                 .into_iter()
                 .map(|point| VolumePoint {
@@ -1028,7 +1085,7 @@ pub fn audio_graph(
 
     // Per-layer volume automation (output time, fraction domain): keyframe
     // values are absolute; the resource's own volume fills the gaps.
-    let automation = |layer: &ProjectLayer, base: f32| automation_points(layer, base);
+    let automation = |layer: &ProjectLayer, base: f32| sound_points(layer, base);
 
     let mut layers: Vec<&ProjectLayer> = project.layers.as_deref().unwrap_or(&[]).iter().collect();
     layers.sort_by_key(|l| l.sort_index);

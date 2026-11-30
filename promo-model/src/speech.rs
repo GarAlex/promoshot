@@ -1509,10 +1509,10 @@ pub struct During {
     /// or of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layers: Option<Vec<String>>,
-    /// Seconds before the span (default 0).
+    /// Seconds before the span (default 0); negative starts inside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lead: Option<f64>,
-    /// Seconds after it (default 0).
+    /// Seconds after it (default 0); negative ends inside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<f64>,
     #[serde(flatten)]

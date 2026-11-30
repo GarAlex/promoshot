@@ -892,8 +892,9 @@ impl<'a> Speech<'a> {
                 words[last].text
             ))
         })?;
-        let start = start - during.lead.unwrap_or(0.0).max(0.0);
-        let end = end + during.hold.unwrap_or(0.0).max(0.0);
+        // Negative lead or hold insets the span (issue #44).
+        let start = start - during.lead.unwrap_or(0.0);
+        let end = end + during.hold.unwrap_or(0.0);
         let words_of = |i: usize| format!("word {} \u{201C}{}\u{201D}", i + 1, words[i].text);
         let label = match (during.sentence, first == last) {
             (Some(n), _) => format!("during sentence {n}"),

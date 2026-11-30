@@ -429,7 +429,7 @@ cut; a word the layer never plays breaks.
 `during` places a layer on a span: `{"sentence": 2, "of": "intro",
 "lead": 0.15, "hold": 0.25}` (or `"word": 5`, or `"words": [3, 9]`) sets
 `startTime` and `duration` together — from the span's start − lead to its
-end + hold. A layer in the sequence that also says `during` breaks (the
+end + hold; a negative lead or hold insets it. A layer in the sequence that also says `during` breaks (the
 sequence places it); `during` beside `after` or `timing.start` breaks too
 (`during` places it). Move or resize a `during` layer by hand and
 `during` goes; the numbers stand.
@@ -510,7 +510,9 @@ slide's own `startTime` opens it (`{"sentence": 1, "of": "intro",
 
 Over other layers: `"during": {"layers": ["l1", "l3"], "lead": 0.28,
 "hold": 0.38}` runs a layer from the earliest start among them, less
-lead, to the latest end, plus hold — a scene's still over its lines. With
+lead, to the latest end, plus hold (negative ends it inside: a title
+card over a hook comes down during the hook's fade) — a scene's still
+over its lines. With
 the lines chained by `after` (offset 0.18) and each playing its take out
 (`"durationRule": {"kind": "fitContent"}`), a dialogue show lays out with
 no seconds written, and re-times when a take changes.
@@ -599,6 +601,9 @@ flash layer, or delete it, and the flash generator goes with it.
   other. A fadeOut counts back from the layer's end, so it does
   nothing on a layer with no `duration` — that layer runs to the end
   of the project, which the layer itself cannot see.
+- On an AUDIO layer the fades are its sound: `fadeIn`, `fadeOut` and a
+  transition's envelope scale its level, under its gain keyframes. A
+  video layer's dissolve stays the picture's; key `gain` for its sound.
 - opacity is 0..1 and defaults to 1. Cross-dissolve by overlapping two
   layers in time and fading one down as the other comes up.
 - Give a swap keyframe a `transition` and it stops being a cut:

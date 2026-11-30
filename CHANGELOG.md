@@ -2,6 +2,12 @@
 
 Releases follow `0.MINOR.PATCH` until 1.0: MINOR moves for a new format rung (`minReaderVersion`), a new tool, or user/agent-visible behaviour changes; PATCH is for fixes and packaging updates.
 
+## Unreleased
+
+- An audio layer's fades are its sound: `fadeIn`, `fadeOut` and a `transitionIn`/`transitionOut` envelope now scale its level in every mix (headless renders and both apps), under its gain keyframes. Until now they changed nothing you could hear, the song's 2 s fade at the end of a story included. A video layer's dissolve stays the picture's (#44).
+- `during`'s `lead` and `hold` may be negative, insetting the span: a title card over a hook comes down before the hook ends (#44).
+- `promo story`: `hook.fadeOut` (and `hook.tall.fadeOut`) fades the hook over its tail; what follows comes in 0.6 s into the fade, and the title card comes down as the first scene comes up. `song.fadeOut` sets the song's fade. A field `scenes.json` carries that promo story does not read is named in its answer (`hook.fade`) instead of being dropped in silence (#44).
+
 ## 0.8.3 — 2026-11-29
 
 - `promo story`: a hook of its own from the song's file (a first-chorus hook before a last-chorus reel song) is written as a WAV of only its stretch instead of a full copy with a cut. The transcriber hears the hook rather than the whole song, so a chorus sung twice lands on the hook's own; and its bytes are not the song's, so the song's timing is never read from the hook's record (#41).
