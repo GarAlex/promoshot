@@ -782,6 +782,16 @@ pub struct TimingReport {
     pub missing_words: Vec<String>,
 }
 
+/// A drawing build's length, on its own anchors, as its resource's
+/// duration: derived, not timing — the attachment pass never touches it.
+pub(crate) fn stamp_build_lengths(meta: &mut ProjectMetadata) {
+    for resource in meta.resources.iter_mut().flatten() {
+        if let Some(doc) = resource.drawing.as_ref().filter(|d| d.is_build()) {
+            resource.duration = Some(doc.build_times(&|_| None).length);
+        }
+    }
+}
+
 /// Every musical value and attachment in `meta`, resolved to seconds in
 /// place. Never refuses: what cannot be honoured keeps its stored number
 /// and is named in the report.
@@ -789,12 +799,7 @@ pub fn resolve_timing(meta: &mut ProjectMetadata, grids: &BeatGrids) -> TimingRe
     let mut report = TimingReport::default();
     // Generated content as written goes first — it is made again at the end.
     crate::beat_effects::settle(meta);
-    // A drawing build's length, on its own anchors: the resource's duration.
-    for resource in meta.resources.iter_mut().flatten() {
-        if let Some(doc) = resource.drawing.as_ref().filter(|d| d.is_build()) {
-            resource.duration = Some(doc.build_times(&|_| None).length);
-        }
-    }
+    stamp_build_lengths(meta);
     let resources = meta.resources.clone().unwrap_or_default();
 
     // A value someone edited stands as seconds, as a save would fold it;
@@ -2983,6 +2988,9 @@ mod tests {
             assert!(!musical::carries_specs(&meta), "{name} is not seconds-only");
             checked += 1;
             let mut old = meta.clone();
+            // A build's length is stamped by the timing pass alone (a
+            // file written by the tools already carries it).
+            stamp_build_lengths(&mut old);
             let old_problems = crate::attachment::resolve_attachments(&mut old);
             let mut new = meta.clone();
             let report = resolve_timing(&mut new, &BeatGrids::default());
