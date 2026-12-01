@@ -1,0 +1,235 @@
+{
+ "id": "P",
+ "name": "Cutout",
+ "createdAt": 0,
+ "state": "recorded",
+ "trimStart": 0,
+ "trimEnd": 6.0,
+ "videoDuration": 6.0,
+ "subtitles": [],
+ "compositionSettings": {
+  "canvasWidth": 1920,
+  "canvasHeight": 1080,
+  "fps": 30,
+  "backgroundColorHex": "@canvas",
+  "subtitleColorHex": "@text",
+  "subtitleBackgroundOpacity": 0,
+  "palette": [
+   {
+    "name": "canvas",
+    "colorHex": "0F1B33"
+   },
+   {
+    "name": "deep",
+    "colorHex": "23407A"
+   },
+   {
+    "name": "soft",
+    "colorHex": "A9B7D6"
+   },
+   {
+    "name": "text",
+    "colorHex": "FFFFFF"
+   }
+  ]
+ },
+ "layers": [
+  {
+   "id": "bg",
+   "name": "Slide",
+   "sortIndex": 0,
+   "kind": "background",
+   "isEnabled": true,
+   "startTime": 0,
+   "duration": 6.0,
+   "keyframes": [
+    {
+     "id": "bg0",
+     "time": 0,
+     "gradient": {
+      "kind": "linear",
+      "start": [
+       0,
+       0
+      ],
+      "end": [
+       1,
+       1
+      ],
+      "stops": [
+       {
+        "colorHex": "@deep",
+        "at": 0
+       },
+       {
+        "colorHex": "@canvas",
+        "at": 1
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "cut",
+   "name": "Cut out",
+   "sortIndex": 1,
+   "kind": "video",
+   "isEnabled": true,
+   "startTime": 0,
+   "duration": 6.0,
+   "resourceID": "rec",
+   "maskResourceID": "matte",
+   "keyframes": [
+    {
+     "id": "c0",
+     "time": 0,
+     "placement": {
+      "height": 900,
+      "anchor": "right",
+      "offset": [
+       -40,
+       60
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "raw",
+   "name": "As filmed",
+   "sortIndex": 2,
+   "kind": "video",
+   "isEnabled": true,
+   "startTime": 0,
+   "duration": 2.0,
+   "resourceID": "rec",
+   "transitionOut": {
+    "kind": "wipe",
+    "from": "left",
+    "duration": 0.9,
+    "easing": "easeInOut"
+   },
+   "keyframes": [
+    {
+     "id": "w0",
+     "time": 0,
+     "placement": {
+      "height": 900,
+      "anchor": "right",
+      "offset": [
+       -40,
+       60
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "title",
+   "name": "title",
+   "kind": "caption",
+   "isEnabled": true,
+   "startTime": 2.2,
+   "duration": 3.8,
+   "resourceID": "r-title",
+   "keyframes": [],
+   "sortIndex": 3
+  },
+  {
+   "id": "sub",
+   "name": "sub",
+   "kind": "caption",
+   "isEnabled": true,
+   "startTime": 3.0,
+   "duration": 3.0,
+   "resourceID": "r-sub",
+   "keyframes": [],
+   "sortIndex": 4
+  }
+ ],
+ "resources": [
+  {
+   "kind": "video",
+   "filename": "recording.mp4",
+   "displayName": "Recording",
+   "addedAt": 0,
+   "duration": 6.0,
+   "trimStart": 0,
+   "trimEnd": 6.0,
+   "mediaCuts": [],
+   "imageCuts": [],
+   "disabledAudioTrackIndices": [],
+   "id": "rec",
+   "videoNaturalWidth": 1280,
+   "videoNaturalHeight": 720
+  },
+  {
+   "kind": "video",
+   "filename": "recording-matte.mp4",
+   "displayName": "Recording matte",
+   "addedAt": 0,
+   "duration": 6.0,
+   "trimStart": 0,
+   "trimEnd": 6.0,
+   "mediaCuts": [],
+   "imageCuts": [],
+   "disabledAudioTrackIndices": [],
+   "id": "matte",
+   "videoNaturalWidth": 640,
+   "videoNaturalHeight": 360
+  },
+  {
+   "id": "r-title",
+   "kind": "caption",
+   "filename": "",
+   "displayName": "Caption \u00b7 title",
+   "addedAt": 0,
+   "captionText": "Out of the box.",
+   "captionStyle": {
+    "alignment": "leading",
+    "fontSize": 76,
+    "isBold": true,
+    "placement": {
+     "anchor": "left",
+     "offset": [
+      120,
+      -80
+     ]
+    },
+    "reveal": {
+     "by": "word",
+     "mode": "fade",
+     "seconds": 0.6
+    }
+   }
+  },
+  {
+   "id": "r-sub",
+   "kind": "caption",
+   "filename": "",
+   "displayName": "Caption \u00b7 sub",
+   "addedAt": 0,
+   "captionText": "Filmed anywhere.\nCut out by its matte, frame by frame.",
+   "captionStyle": {
+    "alignment": "leading",
+    "fontSize": 32,
+    "isBold": false,
+    "placement": {
+     "anchor": "left",
+     "offset": [
+      120,
+      40
+     ]
+    },
+    "reveal": {
+     "by": "word",
+     "mode": "fade",
+     "seconds": 0.6
+    },
+    "textColorHex": "@soft"
+   }
+  }
+ ],
+ "minReaderVersion": 18
+}

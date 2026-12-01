@@ -1,0 +1,570 @@
+{
+ "id": "P",
+ "name": "Whiteboard",
+ "createdAt": 0,
+ "state": "recorded",
+ "trimStart": 0,
+ "trimEnd": 10,
+ "videoDuration": 10,
+ "subtitles": [],
+ "compositionSettings": {
+  "canvasWidth": 1920,
+  "canvasHeight": 1080,
+  "fps": 30,
+  "backgroundColorHex": "@paper",
+  "subtitleColorHex": "@ink",
+  "subtitleBackgroundOpacity": 0,
+  "palette": [
+   {
+    "name": "paper",
+    "colorHex": "F6F3EC"
+   },
+   {
+    "name": "ink",
+    "colorHex": "1F2A44"
+   },
+   {
+    "name": "grid",
+    "colorHex": "D9D3C4"
+   },
+   {
+    "name": "accent",
+    "colorHex": "E4572E"
+   }
+  ]
+ },
+ "layers": [
+  {
+   "id": "bg",
+   "name": "Paper",
+   "sortIndex": 0,
+   "kind": "background",
+   "isEnabled": true,
+   "startTime": 0,
+   "duration": 10,
+   "keyframes": [
+    {
+     "id": "bg0",
+     "time": 0,
+     "colorHex": "@paper"
+    }
+   ]
+  },
+  {
+   "id": "chart",
+   "name": "Chart",
+   "sortIndex": 1,
+   "kind": "drawing",
+   "isEnabled": true,
+   "startTime": 0,
+   "duration": 10,
+   "resourceID": "chart-drawing",
+   "anchors": {
+    "curve": 2.0
+   },
+   "keyframes": []
+  },
+  {
+   "id": "title",
+   "name": "title",
+   "kind": "caption",
+   "isEnabled": true,
+   "startTime": 0.2,
+   "duration": 9.8,
+   "resourceID": "r-title",
+   "fadeOut": 0.3,
+   "keyframes": [],
+   "sortIndex": 2
+  },
+  {
+   "id": "claim",
+   "name": "claim",
+   "kind": "caption",
+   "isEnabled": true,
+   "startTime": 3.4,
+   "duration": 6.6,
+   "resourceID": "r-claim",
+   "fadeOut": 0.3,
+   "keyframes": [],
+   "sortIndex": 3
+  },
+  {
+   "id": "moral",
+   "name": "moral",
+   "kind": "caption",
+   "isEnabled": true,
+   "startTime": 6.8,
+   "duration": 3.2,
+   "resourceID": "r-moral",
+   "fadeOut": 0.3,
+   "keyframes": [],
+   "sortIndex": 4
+  }
+ ],
+ "resources": [
+  {
+   "id": "chart-drawing",
+   "kind": "drawing",
+   "filename": "chart.json",
+   "displayName": "Growth chart",
+   "addedAt": 0,
+   "imageCuts": [],
+   "disabledAudioTrackIndices": [],
+   "drawing": {
+    "shapes": [
+     {
+      "id": "bounds",
+      "kind": "rect",
+      "points": [
+       [
+        0,
+        0
+       ],
+       [
+        1920,
+        1080
+       ]
+      ],
+      "strokeColorHex": "000000",
+      "strokeWidth": 1,
+      "fillColorHex": "000000",
+      "fillOpacity": 0,
+      "strokeOpacity": 0,
+      "arrowStart": false,
+      "arrowEnd": false
+     },
+     {
+      "id": "grid1",
+      "kind": "line",
+      "points": [
+       [
+        300,
+        806.6666666666666
+       ],
+       [
+        1640,
+        806.6666666666666
+       ]
+      ],
+      "strokeColorHex": "@grid",
+      "strokeWidth": 2,
+      "fillColorHex": "@grid",
+      "fillOpacity": 0,
+      "arrowStart": false,
+      "arrowEnd": false
+     },
+     {
+      "id": "grid2",
+      "kind": "line",
+      "points": [
+       [
+        300,
+        673.3333333333333
+       ],
+       [
+        1640,
+        673.3333333333333
+       ]
+      ],
+      "strokeColorHex": "@grid",
+      "strokeWidth": 2,
+      "fillColorHex": "@grid",
+      "fillOpacity": 0,
+      "arrowStart": false,
+      "arrowEnd": false
+     },
+     {
+      "id": "grid3",
+      "kind": "line",
+      "points": [
+       [
+        300,
+        540.0
+       ],
+       [
+        1640,
+        540.0
+       ]
+      ],
+      "strokeColorHex": "@grid",
+      "strokeWidth": 2,
+      "fillColorHex": "@grid",
+      "fillOpacity": 0,
+      "arrowStart": false,
+      "arrowEnd": false
+     },
+     {
+      "id": "grid4",
+      "kind": "line",
+      "points": [
+       [
+        300,
+        406.66666666666663
+       ],
+       [
+        1640,
+        406.66666666666663
+       ]
+      ],
+      "strokeColorHex": "@grid",
+      "strokeWidth": 2,
+      "fillColorHex": "@grid",
+      "fillOpacity": 0,
+      "arrowStart": false,
+      "arrowEnd": false
+     },
+     {
+      "id": "axis-x",
+      "kind": "line",
+      "points": [
+       [
+        300,
+        940
+       ],
+       [
+        1680,
+        940
+       ]
+      ],
+      "strokeColorHex": "@ink",
+      "strokeWidth": 6,
+      "fillColorHex": "@ink",
+      "fillOpacity": 0,
+      "arrowStart": false,
+      "arrowEnd": true
+     },
+     {
+      "id": "axis-y",
+      "kind": "line",
+      "points": [
+       [
+        300,
+        940
+       ],
+       [
+        300,
+        300
+       ]
+      ],
+      "strokeColorHex": "@ink",
+      "strokeWidth": 6,
+      "fillColorHex": "@ink",
+      "fillOpacity": 0,
+      "arrowStart": false,
+      "arrowEnd": true
+     },
+     {
+      "id": "curve",
+      "kind": "pen",
+      "points": [
+       [
+        340.0,
+        900.0
+       ],
+       [
+        390.8,
+        895.3
+       ],
+       [
+        441.7,
+        890.1
+       ],
+       [
+        492.5,
+        884.3
+       ],
+       [
+        543.3,
+        877.8
+       ],
+       [
+        594.2,
+        870.6
+       ],
+       [
+        645.0,
+        862.5
+       ],
+       [
+        695.8,
+        853.6
+       ],
+       [
+        746.7,
+        843.6
+       ],
+       [
+        797.5,
+        832.4
+       ],
+       [
+        848.3,
+        820.0
+       ],
+       [
+        899.2,
+        806.2
+       ],
+       [
+        950.0,
+        790.8
+       ],
+       [
+        1000.8,
+        773.6
+       ],
+       [
+        1051.7,
+        754.5
+       ],
+       [
+        1102.5,
+        733.1
+       ],
+       [
+        1153.3,
+        709.3
+       ],
+       [
+        1204.2,
+        682.8
+       ],
+       [
+        1255.0,
+        653.3
+       ],
+       [
+        1305.8,
+        620.4
+       ],
+       [
+        1356.7,
+        583.7
+       ],
+       [
+        1407.5,
+        542.9
+       ],
+       [
+        1458.3,
+        497.3
+       ],
+       [
+        1509.2,
+        446.6
+       ],
+       [
+        1560.0,
+        390.0
+       ]
+      ],
+      "strokeColorHex": "@accent",
+      "strokeWidth": 12,
+      "fillColorHex": "@accent",
+      "fillOpacity": 0,
+      "arrowStart": false,
+      "arrowEnd": false
+     },
+     {
+      "id": "dot",
+      "kind": "oval",
+      "points": [
+       [
+        1534.0,
+        364.0
+       ],
+       [
+        1586.0,
+        416.0
+       ]
+      ],
+      "strokeColorHex": "@accent",
+      "strokeWidth": 4,
+      "fillColorHex": "@accent",
+      "arrowStart": false,
+      "arrowEnd": false
+     },
+     {
+      "id": "ring",
+      "kind": "oval",
+      "points": [
+       [
+        1490.0,
+        320.0
+       ],
+       [
+        1630.0,
+        460.0
+       ]
+      ],
+      "strokeColorHex": "@ink",
+      "strokeWidth": 5,
+      "fillColorHex": "@ink",
+      "fillOpacity": 0,
+      "arrowStart": false,
+      "arrowEnd": false
+     }
+    ],
+    "anchors": [
+     {
+      "name": "axes",
+      "at": 0.3
+     },
+     {
+      "name": "curve",
+      "after": 1.0
+     },
+     {
+      "name": "peak",
+      "after": 1.8
+     },
+     {
+      "name": "focus",
+      "after": 1.0
+     }
+    ],
+    "steps": [
+     {
+      "at": "axes",
+      "show": [
+       "axis-x",
+       "axis-y"
+      ],
+      "transition": {
+       "kind": "wipe",
+       "duration": 0.6
+      }
+     },
+     {
+      "at": "axes",
+      "offset": 0.4,
+      "show": [
+       "grid1",
+       "grid2",
+       "grid3",
+       "grid4"
+      ],
+      "transition": {
+       "kind": "fade",
+       "duration": 0.5
+      }
+     },
+     {
+      "at": "curve",
+      "show": [
+       "curve"
+      ],
+      "transition": {
+       "kind": "draw",
+       "duration": 1.6
+      }
+     },
+     {
+      "at": "peak",
+      "show": [
+       "dot"
+      ],
+      "transition": {
+       "kind": "scale",
+       "duration": 0.35
+      }
+     },
+     {
+      "at": "focus",
+      "hide": [
+       "grid1",
+       "grid2",
+       "grid3",
+       "grid4"
+      ],
+      "show": [
+       "ring"
+      ],
+      "transition": {
+       "kind": "fade",
+       "duration": 0.5
+      }
+     }
+    ],
+    "hold": 2.0
+   }
+  },
+  {
+   "id": "r-title",
+   "kind": "caption",
+   "filename": "",
+   "displayName": "Caption \u00b7 title",
+   "addedAt": 0,
+   "captionText": "Weekly releases",
+   "captionStyle": {
+    "alignment": "leading",
+    "fontSize": 64,
+    "isBold": true,
+    "placement": {
+     "anchor": "topLeft",
+     "offset": [
+      120,
+      80
+     ]
+    },
+    "reveal": {
+     "by": "word",
+     "mode": "fade",
+     "seconds": 0.6
+    }
+   }
+  },
+  {
+   "id": "r-claim",
+   "kind": "caption",
+   "filename": "",
+   "displayName": "Caption \u00b7 claim",
+   "addedAt": 0,
+   "captionText": "Users grow with every one.",
+   "captionStyle": {
+    "alignment": "leading",
+    "fontSize": 40,
+    "isBold": false,
+    "placement": {
+     "anchor": "topLeft",
+     "offset": [
+      120,
+      170
+     ]
+    },
+    "reveal": {
+     "by": "word",
+     "mode": "fade",
+     "seconds": 0.6
+    },
+    "textColorHex": "@accent"
+   }
+  },
+  {
+   "id": "r-moral",
+   "kind": "caption",
+   "filename": "",
+   "displayName": "Caption \u00b7 moral",
+   "addedAt": 0,
+   "captionText": "One drawing, five steps, re-timed by its layer.",
+   "captionStyle": {
+    "alignment": "center",
+    "fontSize": 36,
+    "isBold": false,
+    "placement": {
+     "anchor": "bottom",
+     "offset": [
+      0,
+      -40
+     ]
+    },
+    "reveal": {
+     "by": "word",
+     "mode": "fade",
+     "seconds": 0.6
+    }
+   }
+  }
+ ],
+ "minReaderVersion": 48
+}

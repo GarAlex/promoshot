@@ -84,6 +84,12 @@ def features(meta):
                    or any(k.get(x) is not None for k in kf for x in ('blur', 'glow', 'vignette')),
         "mask": any(l.get('maskResourceID') for l in layers),
         "maskInverted": any(l.get('maskInverted') for l in layers),
+        "videoMatte": any(next((r for r in res if r.get('id') == l.get('maskResourceID')), {}).get('kind') == 'video'
+                          for l in layers),
+        "build": any((r.get('drawing') or {}).get('steps') for r in res),
+        "drawOn": any((s.get('transition') or {}).get('kind') == 'draw'
+                      for r in res for s in (r.get('drawing') or {}).get('steps') or []),
+        "layerAnchors": any(l.get('anchors') for l in layers),
         "viewport": any(k.get('viewport') for k in kf),
         "motionPath": any(k.get('motionPath') for k in kf) or any(r.get('kind') == 'path' for r in res),
         "sprite": any(r.get('sprite') for r in res),
