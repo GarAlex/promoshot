@@ -519,6 +519,29 @@ is for; the schema section says how to write it.
 - **A rect** (`rect`) — a drawing shape with an optional `cornerRadius`:
   the accent bar under a headline, the plate behind it, the rounded
   window a screenshot sits in, or a mask.
+- **Animated drawings** (`builds`) — a diagram, a chart, a whiteboard
+  sketch that BUILDS: the drawing's shapes arrive and leave in `steps`,
+  each with a transition — `draw` strokes a line on as if by pen, and
+  `fade`, `wipe`, `scale`, `slide` work too — at named `anchors`. It is
+  still one drawing resource on a drawing layer, and at rest it is the
+  still drawing. The drawing gives every anchor a default time; a layer
+  re-times them in its own seconds (`"anchors": {"curve": 2.5}`), so the
+  curve lands on the narrator's word without touching the drawing, and
+  two layers can play one build to different timings.
+  `"durationRule": {"kind": "fitContent"}` makes the layer last the
+  build. `promo_explain` at a time names the step in force. Reach for a
+  build before stacking one layer per shape.
+- **Masks** (`mask`) — `maskResourceID` on a video or image layer. A
+  drawing or an SVG is a WINDOW: the layer shows through its ink, and
+  the mask fields fly the window over still footage. A VIDEO is a
+  MATTE: a black-and-white clip of the content's own frame, white where
+  the content stays (a person cut out of a camera recording), read at
+  the content's source time and through its crop, so trims, speed and
+  viewports carry it. It must have the content's shape (half size is
+  plenty). Headless has no person finder, so bring the matte: a
+  background-removal tool's output, or ffmpeg drawing the shape.
+  `maskInverted` flips either kind. The PromoShot apps make the matte
+  themselves for a video comment's Cutout shape.
 - **SVG** (`vectors`) — a logo, an icon or an illustration as the file
   itself: `promo_upsert_layer {"kind": "image", "file": "logo.svg"}` (or
   `promo resource add`) keeps it a `vector` the core draws sharp at any

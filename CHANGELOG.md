@@ -2,9 +2,10 @@
 
 Releases follow `0.MINOR.PATCH` until 1.0: MINOR moves for a new format rung (`minReaderVersion`), a new tool, or user/agent-visible behaviour changes; PATCH is for fixes and packaging updates.
 
-## Unreleased
+## 0.9.0 — 2026-12-01
 
 - Video mattes: `maskResourceID` may name a VIDEO — a black-and-white clip of the content's own frame (a person cut out of a camera recording). Its brightness keeps the layer, frame by frame, read at the content's own source time and through its crop, so trims, speed, loops and viewports carry it; `maskInverted` flips it. Any resolution of the same shape will do; `promo validate` names a matte whose aspect differs from the content's, and placement keyframes on one.
+- The skill's feature index names animated drawings (`builds`) and masks (`mask`), the video matte included.
 - Drawing builds: a drawing's shapes can arrive and leave in `steps`, each with a transition (`fade`, `wipe`, `scale`, `slide`, … and the new `draw`, a stroke drawn as if by pen), at named `anchors` with default times; `hold` holds the finished picture. The drawing then has a length (`fitContent` lasts it), and a layer showing it sets any anchor in its own seconds (`"anchors": {"curve": 2.5}`), so two layers can time one build differently. At rest a build renders exactly as the still drawing. `promo inspect` lists builds, `promo explain` names the step in force, `promo validate` names steps and anchors that point at nothing. `patchResource` and `updateLayer` edit them.
 
 ## 0.8.4 — 2026-11-29
