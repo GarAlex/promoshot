@@ -263,7 +263,8 @@ pub fn findings(meta: &ProjectMetadata) -> Report {
         }
     }
 
-    // A mask must point at a drawing with ink, on a layer that draws media.
+    // A mask must point at a drawing with ink, an SVG, or a video (a
+    // matte), on a layer that draws media.
     for layer in meta.layers.as_deref().unwrap_or(&[]) {
         let media = matches!(
             layer.kind,
@@ -291,10 +292,52 @@ pub fn findings(meta: &ProjectMetadata) -> Report {
                 )),
                 // An SVG masks with its ink, as a drawing does.
                 Some(resource) if resource.kind == promo_model::ProjectResourceKind::Vector => {}
+                // A video is a MATTE: its brightness, frame by frame, keeps
+                // the content — read at the content's own source time and
+                // over the same frame, so it must have the content's shape.
+                Some(mask) if mask.kind == promo_model::ProjectResourceKind::Video => {
+                    let content = layer.resource_id.as_deref().and_then(|id| {
+                        meta.resources
+                            .as_deref()
+                            .unwrap_or(&[])
+                            .iter()
+                            .find(|r| r.id == id)
+                    });
+                    let aspect = |r: &promo_model::ProjectResource| match (
+                        r.video_natural_width.or(r.pixel_width),
+                        r.video_natural_height.or(r.pixel_height),
+                    ) {
+                        (Some(w), Some(h)) if w > 0.0 && h > 0.0 => Some(w / h),
+                        _ => None,
+                    };
+                    if let (Some(a), Some(b)) = (content.and_then(aspect), aspect(mask)) {
+                        if (a / b - 1.0).abs() > 0.01 {
+                            out.breaks(format!(
+                                "layer \"{}\": matte \"{}\" is {:.3}:1 but the content is \
+                                 {:.3}:1 — a matte is stretched over the content's own \
+                                 frame, so the cut-out lands off the subject",
+                                layer.name, mask.display_name, b, a
+                            ));
+                        }
+                    }
+                    let flies = layer.keyframes.iter().any(|k| {
+                        k.mask_offset_x.is_some()
+                            || k.mask_offset_y.is_some()
+                            || k.mask_zoom.is_some()
+                            || k.mask_rotation.is_some()
+                    });
+                    if flies {
+                        out.breaks(format!(
+                            "layer \"{}\": mask placement keyframes on a matte do \
+                             nothing — a matte rides the content, it has no window to fly",
+                            layer.name
+                        ));
+                    }
+                }
                 Some(resource) => match resource.drawing.as_ref() {
                     None => out.breaks(format!(
-                        "layer \"{}\": mask resource \"{}\" is {:?}, not a drawing or an SVG — \
-                         a mask is a drawing's ink, and the layer renders unmasked",
+                        "layer \"{}\": mask resource \"{}\" is {:?}, not a drawing, an SVG \
+                         or a video — the layer renders unmasked",
                         layer.name, resource.display_name, resource.kind
                     )),
                     Some(doc) if doc.shapes.is_empty() => out.breaks(format!(
@@ -2886,6 +2929,47 @@ mod tests {
                 .iter()
                 .any(|w| w.contains("collapses"))
         );
+    }
+
+    /// A video mask is a matte: silent when it has the content's shape,
+    /// named when it does not, and placement keyframes on it fly nothing.
+    #[test]
+    fn a_video_matte_is_checked_for_shape() {
+        let layer = |keyframe: &str| {
+            format!(
+                r#"{{"id":"D65E2A61-33DD-4BA1-B1F6-9F2E5C8B0A40","name":"Comment",
+                     "sortIndex":0,"kind":"video","isEnabled":true,
+                     "startTime":0,"duration":4,
+                     "resourceID":"D65E2A61-33DD-4BA1-B1F6-9F2E5C8B0A41",
+                     "maskResourceID":"D65E2A61-33DD-4BA1-B1F6-9F2E5C8B0A42",
+                     "keyframes":[{{"id":"D65E2A61-33DD-4BA1-B1F6-9F2E5C8B0A43",
+                        "time":0,"transitionDuration":0{keyframe}}}]}}"#
+            )
+        };
+        let resources = |matte_w: u32, matte_h: u32| {
+            format!(
+                r#","minReaderVersion":13,"resources":[
+                {{"id":"D65E2A61-33DD-4BA1-B1F6-9F2E5C8B0A41","kind":"video",
+                 "filename":"c.mov","displayName":"Camera","addedAt":0,
+                 "videoNaturalWidth":1280,"videoNaturalHeight":720}},
+                {{"id":"D65E2A61-33DD-4BA1-B1F6-9F2E5C8B0A42","kind":"video",
+                 "filename":"m.mp4","displayName":"Matte","addedAt":0,
+                 "videoNaturalWidth":{matte_w},"videoNaturalHeight":{matte_h}}}]"#
+            )
+        };
+        assert!(
+            warnings(&project(&layer(""), &resources(640, 360))).is_empty(),
+            "a half-size matte of the same shape is the feature"
+        );
+        assert!(warnings(&project(&layer(""), &resources(720, 1280)))
+            .iter()
+            .any(|w| w.contains("lands off the subject")));
+        assert!(warnings(&project(
+            &layer(r#","maskOffsetX":40"#),
+            &resources(640, 360)
+        ))
+        .iter()
+        .any(|w| w.contains("on a matte do nothing")));
     }
     /// A finish (rung 32) outside 0…1 is named with its scale, and a
     /// finish on a slot that shows a picture is named as ignored — the

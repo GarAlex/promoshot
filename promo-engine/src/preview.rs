@@ -522,6 +522,30 @@ pub struct PreviewEngine {
 unsafe impl Send for PreviewEngine {}
 
 /// Cache-time quantization: 1 ms buckets (finer than any output frame rate).
+/// A masked media quad, patched after the walk. A drawing or SVG mask is
+/// a window placed over the rect (`placement`); a VIDEO mask is a matte,
+/// read from the host like the layer's own clip — under the same layer,
+/// at the same source time, so trim, speed and loops carry it along.
+struct MaskRequest {
+    quad: usize,
+    resource_id: String,
+    inverted: bool,
+    placement: Option<tl::MaskPlacement>,
+    layer_id: String,
+    source_time: f64,
+    tier: i32,
+}
+
+/// Where a matte is read: the content's own source time when it runs a
+/// clock; a still's matte (no source clock, `-1`) plays on the layer's.
+fn matte_time(layer: &ProjectLayer, source_time: f64, time: f64) -> f64 {
+    if source_time >= 0.0 {
+        source_time
+    } else {
+        (time - layer.start_time).max(0.0)
+    }
+}
+
 fn quantize(source_time: f64) -> i64 {
     if source_time < 0.0 {
         -1
@@ -2837,7 +2861,7 @@ impl PreviewEngine {
         // admission can never evict a frame the walk has already borrowed.
         // Placement resolves on the GEOMETRY clock (`time`, the blur
         // sub-sample) — a flying window smears like any other motion.
-        let mut mask_requests: Vec<(usize, String, bool, Option<tl::MaskPlacement>)> = Vec::new();
+        let mut mask_requests: Vec<MaskRequest> = Vec::new();
         // LUT strips join the texture list AFTER the content, like masks:
         // `used` stays one frame per quad until the positional patch below.
         let mut lut_requests: Vec<(usize, u64)> = Vec::new();
@@ -3323,12 +3347,15 @@ impl PreviewEngine {
                         // The window frames the OUTGOING material too: a
                         // swap happens inside the porthole, not around it.
                         if let Some(rid) = layer.mask_resource_id.as_deref() {
-                            mask_requests.push((
-                                quads.len() - 1,
-                                rid.to_string(),
-                                layer.mask_inverted.unwrap_or(false),
-                                tl::layer_mask_placement(layer, time),
-                            ));
+                            mask_requests.push(MaskRequest {
+                                quad: quads.len() - 1,
+                                resource_id: rid.to_string(),
+                                inverted: layer.mask_inverted.unwrap_or(false),
+                                placement: tl::layer_mask_placement(layer, time),
+                                layer_id: layer.id.clone(),
+                                source_time: matte_time(layer, previous_time, centre),
+                                tier,
+                            });
                         }
                     }
                 }
@@ -3375,12 +3402,15 @@ impl PreviewEngine {
                 shadow_inserts.push((quads.len() - 1, sq));
             }
             if let Some(rid) = layer.mask_resource_id.as_deref() {
-                mask_requests.push((
-                    quads.len() - 1,
-                    rid.to_string(),
-                    layer.mask_inverted.unwrap_or(false),
-                    tl::layer_mask_placement(layer, time),
-                ));
+                mask_requests.push(MaskRequest {
+                    quad: quads.len() - 1,
+                    resource_id: rid.to_string(),
+                    inverted: layer.mask_inverted.unwrap_or(false),
+                    placement: tl::layer_mask_placement(layer, time),
+                    layer_id: layer.id.clone(),
+                    source_time: matte_time(layer, source_time, centre),
+                    tier,
+                });
             }
         }
 
@@ -3404,7 +3434,48 @@ impl PreviewEngine {
         // so pinning it keeps every borrowed frame safe from the masks'
         // admissions, and nothing allocates after this, so the masks stay
         // put too. A mask shared by several quads lands in one slot.
-        for (quad_index, resource_id, inverted, placement) in mask_requests {
+        for request in mask_requests {
+            let MaskRequest {
+                quad: quad_index,
+                resource_id,
+                inverted,
+                placement,
+                ..
+            } = &request;
+            let (quad_index, inverted, placement) = (*quad_index, *inverted, *placement);
+            // A VIDEO mask is a matte: the frame of it at the content's own
+            // source time, its brightness the coverage, read where the
+            // content is read (`SceneQuad::mask_matte`).
+            let matte = self
+                .meta
+                .resources
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .any(|r| r.id == *resource_id && r.kind == promo_model::ProjectResourceKind::Video);
+            if matte {
+                let Some(id) = self.frame(
+                    &request.layer_id,
+                    resource_id,
+                    request.source_time,
+                    request.tier,
+                    &used,
+                ) else {
+                    continue;
+                };
+                let slot = match used.iter().position(|&u| u == id) {
+                    Some(slot) => slot,
+                    None => {
+                        used.push(id);
+                        used.len() - 1
+                    }
+                };
+                quads[quad_index].mask = Some(slot);
+                quads[quad_index].mask_invert = inverted;
+                quads[quad_index].mask_matte = true;
+                continue;
+            }
+            let resource_id = resource_id.clone();
             let mut rect = quads[quad_index].rect;
             // A zoomed-up window samples a larger share of the rect from the
             // same raster: raise the raster's density with it so the edge

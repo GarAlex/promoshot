@@ -4026,6 +4026,9 @@ pub struct ProjectLayer {
     /// attribute (like `blend_mode`), and deliberately split from the
     /// keyframe `viewport`: the mask holds the window still on the canvas
     /// while the viewport pans and zooms the content behind it.
+    /// A VIDEO here is a matte instead: a black-and-white clip of the
+    /// content's own frame whose brightness keeps the content, read at the
+    /// content's source time and through its crop — it rides the content.
     #[serde(default, skip_serializing_if = "is_none", rename = "maskResourceID")]
     pub mask_resource_id: Option<String>,
     /// Flips the mask: the ink becomes the hole instead of the window.

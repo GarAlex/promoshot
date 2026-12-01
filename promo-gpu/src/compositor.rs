@@ -77,6 +77,13 @@ pub struct SceneQuad {
     pub mask: Option<usize>,
     /// Flips the mask: ink becomes the hole instead of the window.
     pub mask_invert: bool,
+    /// The mask is a MATTE: a black-and-white picture of the content's
+    /// own frame (a person cut out of a camera clip), not a window. Its
+    /// BRIGHTNESS is the coverage, and it is sampled where the content is
+    /// — through `uv_rect`, so a viewport's crop and pan carry it along —
+    /// rather than in quad-local coordinates. `mask_half` and
+    /// `mask_transform` are ignored; `mask_invert` still flips it.
+    pub mask_matte: bool,
     /// The window's VERTICAL scale. Separate from `mask_transform[2]` so a
     /// mask can be stretched deliberately; equal to it means "unstretched".
     pub mask_zoom_y: f32,
@@ -161,6 +168,7 @@ impl Default for SceneQuad {
             blend: QuadBlend::Normal,
             mask: None,
             mask_invert: false,
+            mask_matte: false,
             mask_zoom_y: 1.0,
             mask_half: [0.0, 0.0],
             mask_transform: [0.0, 0.0, 1.0, 0.0],
@@ -285,6 +293,8 @@ struct Quad {
     // fading to zero at the (pre-inflated) rect's edge.
     // yz = tile repeats per axis (0 = untiled); the grid starts at
     // mask_box.zw (unit quad coordinates) — a tiled background plate.
+    // w = 1: the mask is a MATTE — its brightness, sampled at the
+    // content's own uv, is the coverage.
     extra: vec4<f32>,
     // Chroma key: rgb = the key colour (straight), w = 1 keyed / 0 none.
     key: vec4<f32>,
@@ -627,7 +637,19 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     // coordinates, not uv: a viewport pans the content behind the window
     // without moving the window.
     var mask_cov = 1.0;
-    if quad.mask.x > 0.5 {
+    if quad.mask.x > 0.5 && quad.extra.w > 0.5 {
+        // A matte rides the CONTENT: the same uv the picture is read at
+        // (before tiling or glitch), so a viewport's crop keeps the
+        // person where the person is. Brightness, not alpha — a matte is
+        // a video, opaque everywhere; white keeps, black clears.
+        let content_uv = quad.uv_rect.xy + (in.local / size) * quad.uv_rect.zw;
+        let m = textureSample(quad_mask, quad_samp, content_uv).rgb;
+        var keep = clamp(dot(m, vec3<f32>(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+        if quad.mask.y > 0.5 {
+            keep = 1.0 - keep;
+        }
+        mask_cov = keep;
+    } else if quad.mask.x > 0.5 {
         // The window's own flight: un-fly the sample point (inverse
         // similarity — translate, then spin and scale about the flown
         // centre), so the PATTERN translates, spins and scales. The star
@@ -1634,7 +1656,7 @@ impl Compositor {
                     q.edge_soften as f32,
                     q.tile_repeats[0],
                     q.tile_repeats[1],
-                    0.0,
+                    if q.mask_matte { 1.0 } else { 0.0 },
                 ],
                 key: q.key_rgba,
                 key_params: q.key_params,
@@ -2630,6 +2652,72 @@ mod tests {
             "inverted: content where ink was not"
         );
         assert_eq!(px_(&px, 95, 50), [0, 255, 0, 255], "inverted: the hole");
+    }
+
+    /// A MATTE: the mask's BRIGHTNESS is the coverage (a video is opaque
+    /// everywhere, so its alpha says nothing), grey is partial, and it is
+    /// read through the content's `uv_rect` — a crop of the content's left
+    /// half reads the matte's left half across the whole quad.
+    #[test]
+    fn a_matte_keeps_by_brightness_through_the_contents_crop() {
+        let ctx = GpuContext::new().expect("gpu");
+        let red = Compositor::upload_texture(&ctx, &[0, 0, 255, 255], 1, 1).expect("content");
+        // 4x1, opaque everywhere: white, white, mid grey, black.
+        let matte = Compositor::upload_texture(
+            &ctx,
+            &[
+                255, 255, 255, 255, 255, 255, 255, 255, 128, 128, 128, 255, 0, 0, 0, 255,
+            ],
+            4,
+            1,
+        )
+        .expect("matte");
+        let scene = |uv: [f32; 4], invert: bool| Scene {
+            canvas_width: 100.0,
+            canvas_height: 100.0,
+            background_rgba: [0.0, 1.0, 0.0, 1.0],
+            background_gradient: None,
+            output_width: 100,
+            output_height: 100,
+            bars_rgba: [0.0, 0.0, 0.0, 1.0],
+            quads: vec![SceneQuad {
+                texture: Some(0),
+                rect: [0.0, 0.0, 100.0, 100.0],
+                uv_rect: uv,
+                mask: Some(1),
+                mask_invert: invert,
+                mask_matte: true,
+                ..Default::default()
+            }],
+        };
+        let textures = [red, matte];
+        const RED: [u8; 4] = [0, 0, 255, 255];
+        const GREEN: [u8; 4] = [0, 255, 0, 255];
+
+        let px = compose(&scene([0.0, 0.0, 1.0, 1.0], false), &textures, &ctx);
+        assert_eq!(px_(&px, 12, 50), RED, "white keeps");
+        assert_eq!(
+            px_(&px, 88, 50),
+            GREEN,
+            "black clears, alpha notwithstanding"
+        );
+        let mid = px_(&px, 62, 50);
+        assert!(
+            (100..=160).contains(&mid[2]) && (100..=160).contains(&mid[1]),
+            "grey keeps half: {mid:?}"
+        );
+
+        let px = compose(&scene([0.0, 0.0, 1.0, 1.0], true), &textures, &ctx);
+        assert_eq!(px_(&px, 12, 50), GREEN, "inverted: white is the hole");
+        assert_eq!(px_(&px, 88, 50), RED, "inverted: black keeps");
+
+        // The content's left half fills the quad: so does the matte's.
+        let px = compose(&scene([0.0, 0.0, 0.5, 1.0], false), &textures, &ctx);
+        assert_eq!(
+            px_(&px, 70, 50),
+            RED,
+            "the crop reads white three quarters across"
+        );
     }
 
     /// The mask's own flight: offset translates the window, zoom scales it

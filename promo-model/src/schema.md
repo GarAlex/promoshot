@@ -1181,6 +1181,19 @@ A reveal can arrive on a narration's words instead of at its own pace —
   rounded rect, not the mask outline, so a border on a masked layer
   is clipped by the window rather than following it. A mask is an
   ordinary drawing resource (Drawings, below).
+- A MATTE: `maskResourceID` naming a VIDEO resource — a black-and-
+  white clip of the content's own frame, white where the content
+  stays (a person cut out of a camera recording), black where it
+  clears, grey a soft edge. It is not a window: it is read at the
+  content's own source time (trim, speed, loops and pauses carry it)
+  and over the content's own frame (a viewport's crop and pan carry
+  it too), so it must have the content's shape — any resolution, the
+  same aspect and timing; half size is plenty. Brightness is the
+  coverage (an ordinary H.264/HEVC file; video's limited range is
+  undone by the decoder), `maskInverted` flips it, and on a still
+  it plays on the layer's own clock. Placement keyframes do nothing
+  on a matte. promo_validate names a matte whose aspect differs
+  from the content's.
 
 ## Drawings — drawing, shape, shapes, rect, oval, pen, line, cornerRadius
 

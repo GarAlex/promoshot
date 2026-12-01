@@ -467,6 +467,19 @@ impl Renderer {
             }
             let mut candidates: Vec<String> = layer.resource_id.iter().cloned().collect();
             candidates.extend(layer.keyframes.iter().filter_map(|k| k.resource_id.clone()));
+            // A video mask (a matte) decodes like the layer's own clip and is
+            // asked for under the same layer, at the same source time.
+            candidates.extend(
+                layer
+                    .mask_resource_id
+                    .iter()
+                    .filter(|id| {
+                        project
+                            .resource(id)
+                            .is_some_and(|r| r.kind == promo_model::ProjectResourceKind::Video)
+                    })
+                    .cloned(),
+            );
             // A model layer's own file is a `.glb` (the engine gets its bytes
             // through `provide_models`); what it stages are the STILLS its
             // material slots are bound to, served by resource id like any
