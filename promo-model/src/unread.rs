@@ -109,6 +109,22 @@ fn carry_placement(into: &mut Option<Placement>, from: &Option<Placement>, mode:
     if let (Some(value), Some(old)) = (into.as_mut(), from.as_ref()) {
         keep_opt(&mut value.anchor, old.anchor, mode);
         keep_opt(&mut value.mode, old.mode, mode);
+        carry_field(&mut value.on, &old.on, mode);
+        carry_field(&mut value.at, &old.at, mode);
+    }
+}
+
+fn carry_motion_path(
+    into: &mut Option<crate::MotionPath>,
+    from: &Option<crate::MotionPath>,
+    mode: Mode,
+) {
+    if let (Some(path), Some(old)) = (into.as_mut(), from.as_ref()) {
+        // Inline `points` wins over `pathResourceID`; only put old inline
+        // points back when the writer did not point the path at a resource.
+        if path.path_resource_id.is_empty() {
+            carry_field(&mut path.points, &old.points, mode);
+        }
     }
 }
 
@@ -150,6 +166,10 @@ fn carry_style_sync(
 ) {
     if let (Some(style), Some(old)) = (into.as_mut(), from.as_ref()) {
         carry_sync(&mut style.reveal, &old.reveal, mode);
+        carry_placement(&mut style.placement, &old.placement, mode);
+        carry_field(&mut style.runs, &old.runs, mode);
+        carry_field(&mut style.plate, &old.plate, mode);
+        carry_field(&mut style.fit_width, &old.fit_width, mode);
     }
 }
 
@@ -174,9 +194,11 @@ fn carry_layer(into: &mut ProjectLayer, from: &ProjectLayer, mode: Mode) {
         carry_map(&mut keyframe.extra, &old.extra, &[], mode);
         keep_opt(&mut keyframe.easing, old.easing, mode);
         carry_placement(&mut keyframe.placement, &old.placement, mode);
+        carry_motion_path(&mut keyframe.motion_path, &old.motion_path, mode);
         carry_transition(&mut keyframe.transition, &old.transition, mode);
         if let (Some(camera), Some(old)) = (keyframe.camera.as_mut(), old.camera.as_ref()) {
             keep_opt(&mut camera.framing, old.framing, mode);
+            carry_motion_path(&mut camera.motion_path, &old.motion_path, mode);
         }
     }
 }
@@ -188,6 +210,26 @@ fn carry_resource(into: &mut ProjectResource, from: &ProjectResource, mode: Mode
     // its edits — a cleared one included — stand.
     carry_field(&mut into.generated_by, &from.generated_by, mode);
     carry_style_sync(&mut into.caption_style, &from.caption_style, mode);
+    if let (Some(particles), Some(old)) = (into.particles.as_mut(), from.particles.as_ref()) {
+        carry_field(&mut particles.preset, &old.preset, mode);
+    }
+    if let (Some(drawing), Some(old)) = (into.drawing.as_mut(), from.drawing.as_ref()) {
+        carry_map(&mut drawing.extra, &old.extra, &[], mode);
+        if let (Some(anchors), Some(old_anchors)) = (drawing.anchors.as_mut(), old.anchors.as_ref())
+        {
+            for anchor in anchors {
+                if let Some(prev) = old_anchors.iter().find(|a| a.name == anchor.name) {
+                    carry_map(&mut anchor.extra, &prev.extra, &[], mode);
+                }
+            }
+        }
+        if let (Some(steps), Some(old_steps)) = (drawing.steps.as_mut(), old.steps.as_ref()) {
+            for (step, prev) in steps.iter_mut().zip(old_steps) {
+                carry_map(&mut step.extra, &prev.extra, &[], mode);
+                carry_transition(&mut step.transition, &prev.transition, mode);
+            }
+        }
+    }
     if let (Some(composition), Some(old)) = (into.composition.as_mut(), from.composition.as_ref()) {
         carry_field(&mut composition.beat_clock, &old.beat_clock, mode);
         carry_field(&mut composition.speech_clock, &old.speech_clock, mode);
@@ -879,5 +921,196 @@ mod tests {
         let before = written.clone();
         assert!(!keep_unread(&mut written, &source));
         assert_eq!(written, before);
+    }
+
+    /// Typed v0.8+ fields the apps' Swift models do not edit — art-space
+    /// `placement.on`/`at`, paper-card `runs`/`plate`/`fitWidth`, particle
+    /// `preset`, and inline `motionPath.points` — survive a lossy app save.
+    #[test]
+    fn lossy_app_save_keeps_v08_typed_fields() {
+        let source = meta(json!({
+            "id": "P", "name": "P", "createdAt": 0, "state": "recorded",
+            "trimStart": 0, "trimEnd": 0, "videoDuration": 0, "subtitles": [],
+            "compositionSettings": {},
+            "resources": [
+                {
+                    "id": "R1", "kind": "particles", "filename": "", "displayName": "Confetti",
+                    "addedAt": 0, "imageCuts": [], "disabledAudioTrackIndices": [],
+                    "particles": { "preset": "confetti", "seed": 7 }
+                },
+                {
+                    "id": "R2", "kind": "caption", "filename": "", "displayName": "Card",
+                    "addedAt": 0, "imageCuts": [], "disabledAudioTrackIndices": [],
+                    "captionText": "Hello",
+                    "captionStyle": {
+                        "runs": [{ "text": "BIG", "fontSize": 64 }],
+                        "plate": "indexCard",
+                        "fitWidth": 0.8,
+                        "placement": { "on": "L0", "at": [0.25, 0.75] }
+                    }
+                }
+            ],
+            "layers": [
+                {
+                    "id": "L1", "name": "Badge", "sortIndex": 0, "kind": "image",
+                    "isEnabled": true, "startTime": 0, "duration": 2,
+                    "keyframes": [
+                        {
+                            "id": "K1", "time": 0, "transitionDuration": 0.5,
+                            "placement": { "on": "L0", "at": [0.4, 0.6], "offset": [10, -5] },
+                            "motionPath": { "pathResourceID": "", "points": [[0.0, 0.0], [0.5, 1.0], [1.0, 0.0]] },
+                            "camera": {
+                                "yaw": 10,
+                                "motionPath": { "pathResourceID": "", "points": [[0.0, 0.0], [1.0, 1.0]] }
+                            }
+                        },
+                        {
+                            "id": "K2", "time": 1, "transitionDuration": 0.5,
+                            "motionPath": { "pathResourceID": "", "points": [[0.0, 0.0], [0.2, 0.8], [1.0, 0.0]] }
+                        }
+                    ]
+                }
+            ]
+        }));
+
+        // What a lossy Swift writer writes back: the v0.8+ fields omitted, and
+        // K2 explicitly re-pointed at a path resource by the user.
+        let mut from_app = meta(json!({
+            "id": "P", "name": "P", "createdAt": 0, "state": "recorded",
+            "trimStart": 0, "trimEnd": 0, "videoDuration": 0, "subtitles": [],
+            "compositionSettings": {},
+            "resources": [
+                {
+                    "id": "R1", "kind": "particles", "filename": "", "displayName": "Confetti",
+                    "addedAt": 0, "imageCuts": [], "disabledAudioTrackIndices": [],
+                    "particles": { "seed": 7 }
+                },
+                {
+                    "id": "R2", "kind": "caption", "filename": "", "displayName": "Card",
+                    "addedAt": 0, "imageCuts": [], "disabledAudioTrackIndices": [],
+                    "captionText": "Hello",
+                    "captionStyle": { "placement": {} }
+                }
+            ],
+            "layers": [
+                {
+                    "id": "L1", "name": "Badge", "sortIndex": 0, "kind": "image",
+                    "isEnabled": true, "startTime": 0, "duration": 2,
+                    "keyframes": [
+                        {
+                            "id": "K1", "time": 0, "transitionDuration": 0.5,
+                            "placement": { "offset": [10, -5] },
+                            "motionPath": { "pathResourceID": "" },
+                            "camera": {
+                                "yaw": 10,
+                                "motionPath": { "pathResourceID": "" }
+                            }
+                        },
+                        {
+                            "id": "K2", "time": 1, "transitionDuration": 0.5,
+                            "motionPath": { "pathResourceID": "PATH_RES" }
+                        }
+                    ]
+                }
+            ]
+        }));
+
+        from_app.carry_unread_from(&source);
+
+        let resources = from_app.resources.as_ref().unwrap();
+        assert_eq!(
+            resources[0].particles.as_ref().unwrap().preset.as_deref(),
+            Some("confetti")
+        );
+        let style = resources[1].caption_style.as_ref().unwrap();
+        assert_eq!(style.plate.as_deref(), Some("indexCard"));
+        assert_eq!(style.fit_width, Some(0.8));
+        assert_eq!(style.runs.as_ref().unwrap().len(), 1);
+        assert_eq!(style.placement.as_ref().unwrap().on.as_deref(), Some("L0"));
+        assert_eq!(style.placement.as_ref().unwrap().at, Some([0.25, 0.75]));
+
+        let kf = &from_app.layers.as_ref().unwrap()[0].keyframes;
+        assert_eq!(kf[0].placement.as_ref().unwrap().on.as_deref(), Some("L0"));
+        assert_eq!(kf[0].placement.as_ref().unwrap().at, Some([0.4, 0.6]));
+        assert_eq!(
+            kf[0].motion_path.as_ref().unwrap().points,
+            Some(vec![[0.0, 0.0], [0.5, 1.0], [1.0, 0.0]])
+        );
+        assert_eq!(
+            kf[0]
+                .camera
+                .as_ref()
+                .unwrap()
+                .motion_path
+                .as_ref()
+                .unwrap()
+                .points,
+            Some(vec![[0.0, 0.0], [1.0, 1.0]])
+        );
+        assert_eq!(
+            kf[1].motion_path.as_ref().unwrap().points,
+            None,
+            "picking a path resource must not be overridden by old inline points"
+        );
+    }
+
+    #[test]
+    fn lossy_app_save_keeps_drawing_build_extras() {
+        let source = meta(json!({
+            "id": "P", "name": "P", "createdAt": 0, "state": "recorded",
+            "trimStart": 0, "trimEnd": 0, "videoDuration": 0, "subtitles": [],
+            "compositionSettings": {},
+            "resources": [{
+                "id": "D1", "kind": "drawing", "filename": "", "displayName": "Diagram",
+                "addedAt": 0, "imageCuts": [], "disabledAudioTrackIndices": [],
+                "drawing": {
+                    "shapes": [],
+                    "futureDocKey": 1,
+                    "anchors": [{ "name": "a", "at": 1.0, "futureAnchorKey": "x" }],
+                    "steps": [{
+                        "at": "a",
+                        "show": [],
+                        "transition": { "kind": "futureTransition", "duration": 0.5 },
+                        "futureStepKey": true
+                    }]
+                }
+            }]
+        }));
+        let mut from_app = meta(json!({
+            "id": "P", "name": "P", "createdAt": 0, "state": "recorded",
+            "trimStart": 0, "trimEnd": 0, "videoDuration": 0, "subtitles": [],
+            "compositionSettings": {},
+            "resources": [{
+                "id": "D1", "kind": "drawing", "filename": "", "displayName": "Diagram",
+                "addedAt": 0, "imageCuts": [], "disabledAudioTrackIndices": [],
+                "drawing": {
+                    "shapes": [],
+                    "anchors": [{ "name": "a", "at": 1.0 }],
+                    "steps": [{
+                        "at": "a",
+                        "show": [],
+                        "transition": { "kind": "fade", "duration": 0.5 }
+                    }]
+                }
+            }]
+        }));
+        from_app.carry_unread_from(&source);
+        let drawing = from_app.resources.as_ref().unwrap()[0]
+            .drawing
+            .as_ref()
+            .unwrap();
+        assert_eq!(drawing.extra.get("futureDocKey"), Some(&json!(1)));
+        assert_eq!(
+            drawing.anchors.as_ref().unwrap()[0]
+                .extra
+                .get("futureAnchorKey"),
+            Some(&json!("x"))
+        );
+        let step = &drawing.steps.as_ref().unwrap()[0];
+        assert_eq!(step.extra.get("futureStepKey"), Some(&json!(true)));
+        assert_eq!(
+            serde_json::to_value(step.transition.as_ref().unwrap().kind).unwrap(),
+            json!("futureTransition")
+        );
     }
 }

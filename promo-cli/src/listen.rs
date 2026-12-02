@@ -6,7 +6,9 @@
 
 use std::path::Path;
 
-use promo_model::speech::{SpokenWord, TakeTiming, TimingSource};
+use promo_model::speech::TakeTiming;
+#[cfg(feature = "transcriber")]
+use promo_model::speech::{SpokenWord, TimingSource};
 
 /// How a take is heard.
 #[derive(Debug, Clone, Default)]

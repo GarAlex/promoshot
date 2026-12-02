@@ -255,6 +255,9 @@ fn as_pen(shape: &VectorShape) -> VectorShape {
 /// length, and any fill coming in over the last third. A shape with no
 /// stroke has nothing to draw and fades instead.
 fn drawn(shape: &VectorShape, progress: f64) -> Vec<VectorShape> {
+    if progress <= 0.0 {
+        return Vec::new();
+    }
     if shape.stroke_width <= 0.0 || shape.stroke_rgba[3] <= 0.0 {
         let mut faded = shape.clone();
         if let Some(fill) = faded.fill_rgba.as_mut() {
@@ -564,6 +567,11 @@ mod tests {
     #[test]
     fn draw_runs_the_arrow_out_to_its_tip() {
         let d = doc();
+        let start = shapes_at(&d, &settings(), &|_| None, 2.0);
+        assert!(
+            start.iter().all(|s| s.kind != VectorShapeKind::Line),
+            "at progress 0.0, draw must not emit a zero-length dot"
+        );
         let half = shapes_at(&d, &settings(), &|_| None, 2.5);
         let arrow = half
             .iter()
