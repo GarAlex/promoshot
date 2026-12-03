@@ -2,6 +2,12 @@
 
 Releases follow `0.MINOR.PATCH` until 1.0: MINOR moves for a new format rung (`minReaderVersion`), a new tool, or user/agent-visible behaviour changes; PATCH is for fixes and packaging updates.
 
+## 0.9.1 — 2026-12-02
+
+- Preserve v0.8+ fields (`Placement.on`/`at`, `SubtitleStyle.runs`/`plate`/`fitWidth`/`placement`, `ParticleRecipe.preset`, `MotionPath.points`, and drawing build extras) across lossy app saves in `promo-model`.
+- Skip zero-length stroke emission when a drawing build `draw` transition is at progress `0.0`.
+- Gate `transcriber`-only imports in `promo-cli` so builds without the `transcriber` feature compile without warnings.
+
 ## 0.9.0 — 2026-12-01
 
 - Video mattes: `maskResourceID` may name a VIDEO — a black-and-white clip of the content's own frame (a person cut out of a camera recording). Its brightness keeps the layer, frame by frame, read at the content's own source time and through its crop, so trims, speed, loops and viewports carry it; `maskInverted` flips it. Any resolution of the same shape will do; `promo validate` names a matte whose aspect differs from the content's, and placement keyframes on one.
