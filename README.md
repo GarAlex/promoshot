@@ -10,7 +10,8 @@ MCP, its result beside the hand-built reference. The suite is in [demos/](demos/
 </p>
 
 The rendering engine behind [PromoShot](https://promoshot.app)
-([App Store](https://apps.apple.com/us/app/promoshot-app/id6770157576)),
+([App Store](https://apps.apple.com/us/app/promoshot-app/id6770157576) ·
+[Microsoft Store](https://apps.microsoft.com/detail/9nfglzdt8sll)),
 and an open implementation of its project format. A `.promo` project is a
 folder — `metadata.json` plus its media — and this workspace is everything
 needed to validate, inspect, and render one to stills, image sequences, or
@@ -19,23 +20,24 @@ apps ship.
 
 The design bet is that **the format is the interface**. An assistant, a
 script, or a person writes `metadata.json`; the engine renders it the same
-everywhere — the Mac and iOS apps (Metal + VideoToolbox), this repo's CLI,
-or a headless Linux box with no GPU at all (wgpu on lavapipe, ffmpeg as a
-subprocess). The format has three faces behind one truth: an authoring
-subset with four validated recipes (`promo schema`), the full document
-(`--full`), and a types-only JSON Schema generated from the parser's own
-structs (`--types`) — and the parser the validator runs is the parser the
-renderers use, so "validates" means "renders".
+everywhere — the Mac and iOS apps (Metal + VideoToolbox), the Windows app
+(Direct3D 12 + Media Foundation), this repo's CLI, or a headless Linux box
+with no GPU at all (wgpu on lavapipe, ffmpeg as a subprocess). The format
+has three faces behind one truth: an authoring subset with four validated
+recipes (`promo schema`), the full document (`--full`), and a types-only
+JSON Schema generated from the parser's own structs (`--types`) — and the
+parser the validator runs is the parser the renderers use, so "validates"
+means "renders".
 
 ## Not the other PromoShot
 
-This is the open engine (and App Store app) for **[PromoShot](https://promoshot.app)** by Alexander Garmash — a full **layer / keyframe / timeline** editor for screen recordings, video, and photos (Mac; iPhone and iPad open the same `.promo` projects).
+This is the open engine (and the App Store and Microsoft Store apps) for **[PromoShot](https://promoshot.app)** by Alexander Garmash — a full **layer / keyframe / timeline** editor for screen recordings, video, and photos (Mac and Windows; iPhone and iPad open the same `.promo` projects).
 
-It is **not** the similarly named App Store apps that turn screenshots into template videos (for example “PromoShot: Screenshot to Video”). If you want keyframes, masks, GPU compositing, and an open `.promo` format, you want this one: [promoshot.app](https://promoshot.app) · [App Store](https://apps.apple.com/us/app/promoshot-app/id6770157576).
+It is **not** the similarly named App Store apps that turn screenshots into template videos (for example “PromoShot: Screenshot to Video”). If you want keyframes, masks, GPU compositing, and an open `.promo` format, you want this one: [promoshot.app](https://promoshot.app) · [App Store](https://apps.apple.com/us/app/promoshot-app/id6770157576) · [Microsoft Store](https://apps.microsoft.com/detail/9nfglzdt8sll).
 
 ## Product listing / PAD
 
-Consumer apps: [promoshot.app](https://promoshot.app) · [App Store](https://apps.apple.com/us/app/promoshot-app/id6770157576). Software directories can ingest this PAD 4.0 file:
+Consumer apps: [promoshot.app](https://promoshot.app) · [App Store](https://apps.apple.com/us/app/promoshot-app/id6770157576) (Mac, iPhone, iPad) · [Microsoft Store](https://apps.microsoft.com/detail/9nfglzdt8sll) (Windows 10 or later). Software directories can ingest this PAD 4.0 file:
 
 `https://raw.githubusercontent.com/GarAlex/promoshot/main/promoshot.pad.xml`
 
@@ -185,8 +187,8 @@ narration ducking everything under it, and only the audio tracks the
 project keeps.
 
 Headless renders are CLEAN — no watermark, and no license, serial or key
-will ever be asked for. (The Mac and iOS apps watermark free-tier renders;
-that is their App Store Pro line, and it stays on their side of the fence.)
+will ever be asked for. (The Mac, iOS and Windows apps watermark free-tier
+renders; that is their Pro line, and it stays on their side of the fence.)
 
 ## The MCP server
 
@@ -277,6 +279,13 @@ Settings ▸ Automation shows that line with this Mac's own path, and the
 URL form for clients that take one. `promoshot` names the app and
 `promoshot-headless` the binary, so both can be registered side by side;
 the skill asks which to use when both are there.
+
+**On Windows**, the app from the Microsoft Store is a server the same way:
+switch Automation on, and Settings ▸ Automation shows the line to run with
+this PC's own path, in the form
+`claude mcp add promoshot -- "<path to PromoShot.exe>" --mcp-stdio`.
+Its video renders are H.264 only, and `promo_transcribe` is not available
+there yet.
 
 **3. Skill (the workflow)**
 
@@ -507,9 +516,9 @@ mcp-name: io.github.GarAlex/promoshot
 The skill is drift-tested: a test pins it to the server's actual tool
 list, so it cannot teach tools that do not exist.
 
-The Mac app carries its own MCP server (Settings → Automation) sharing the
-core tool names, plus app-only abilities — opening the editor, speech
-synthesis. The authoring pair, the senses and the types schema are
+The Mac and Windows apps carry their own MCP server (Settings → Automation)
+sharing the core tool names, plus app-only abilities — opening the editor,
+speech synthesis. The authoring pair, the senses and the types schema are
 headless-first.
 
 What a session looks like — three requests in, a validated project and a
