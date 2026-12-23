@@ -1,5 +1,7 @@
 # promoshot
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-garalex-promoshot-04bdbab4/badge.svg)](https://www.tensorblock.co/mcp/servers/github-garalex-promoshot-04bdbab4)
+
 **See it work:** [demo.md](demo.md) — technique prompts and open-ended
 creative briefs, each given to a fresh agent with only the skill and the
 MCP, its result beside the hand-built reference. The suite is in [demos/](demos/README.md).
